@@ -1,6 +1,6 @@
 # TrueGlow
 
-**UE 4.26 物理辉光插件** —— HDR 金字塔 Bloom + 变形镜头 Streak + 星芒 Glare，纯插件实现、不改引擎源码。
+**UE 5.7 物理辉光插件**（`ue5.7` 分支；4.26 历史版本见 `main`）—— HDR 金字塔 Bloom + 变形镜头 Streak + 星芒 Glare，纯插件实现、不改引擎源码。
 
 对标 Fab 的 REAL BLOOM；默认预设按**鸣潮**式辉光观感标定：宽半径高能量光晕、高亮点横向冰蓝光条、克制的点状星芒。效果直接在**编辑器视口**实时可见，无需 PIE。
 
@@ -24,14 +24,14 @@
 
 1. 本目录（或其 junction/复制）放到目标工程 `Plugins/TrueGlow`
 2. `.uproject` 启用：`"Plugins": [{ "Name": "TrueGlow", "Enabled": true }]`
-3. 编译（本仓库绑定源码版 UE 4.26.2；引擎根自动探测，失败可设环境变量 `UE426_ENGINE_ROOT`）：
+3. 编译（UE 5.7，标准 BuildPlugin 流程，无需源码版引擎）：
    ```bat
-   <Engine>\Engine\Build\BatchFiles\Build.bat <Project>Editor Win64 Development ^
-     -Project="<Project>.uproject" -Module=TrueGlowShaders -WaitMutex
-   :: TrueGlow / TrueGlowEditor 同理
+   <Engine>\Engine\Build\BatchFiles\RunUAT.bat BuildPlugin ^
+     -Plugin="<本插件路径>\TrueGlow.uplugin" ^
+     -Package="<输出目录>" -TargetPlatforms=Win64
    ```
-   ⚠️ `-Module=` 单模块编译不生成 `UE4Editor.modules` 清单，模块管理器会找不到模块——
-   首次需手写（BuildId 抄 `<Engine>\Engine\Binaries\Win64\UE4Editor.modules`），或直接全量编译。
+   把输出目录（含 Binaries）放进工程 `Plugins/TrueGlow` 即可直接用；游戏打包时从 Source 重新编译。
+   也可直接把本仓库放进 `Plugins/TrueGlow` 由工程一起编译（`.uplugin` 已声明 `EngineVersion 5.7.0`）。
 
 ### 使用
 

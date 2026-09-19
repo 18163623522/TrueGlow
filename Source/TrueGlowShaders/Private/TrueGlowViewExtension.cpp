@@ -3,12 +3,14 @@
 #include "TrueGlowViewExtension.h"
 #include "TrueGlowShaders.h"
 #include "TrueGlowShaderBridge.h"
+#include "TrueGlowCVars.h"
 
-#include "PostProcess/PostProcessMaterial.h"
+#include "PostProcess/PostProcessMaterialInputs.h"
 
 #include "GlobalShader.h"
 #include "PixelShaderUtils.h"
 #include "RenderGraph.h"
+#include "RenderGraphUtils.h"
 #include "SceneView.h"
 #include "RHI.h"
 #include "RHIStaticStates.h"
@@ -27,8 +29,11 @@ namespace
 {
 	FRDGTextureRef CreateGlowTexture(FRDGBuilder& GraphBuilder, FIntPoint Extent, const TCHAR* Name)
 	{
+		// UE5.7：合成结果会经 FScreenPassTextureSlice::CreateFromScreenPassTexture 转回引擎链路，
+		// 该路径要求 Desc.Flags 显式含 ShaderResource 才能建 SRV（否则整条后处理链拿到 null 而断言）。
 		const FRDGTextureDesc Desc = FRDGTextureDesc::Create2D(
-			Extent, PF_FloatRGB, FClearValueBinding(FLinearColor::Black), TexCreate_RenderTargetable);
+			Extent, PF_FloatRGB, FClearValueBinding(FLinearColor::Black),
+			TexCreate_RenderTargetable | TexCreate_ShaderResource);
 		return GraphBuilder.CreateTexture(Desc, Name);
 	}
 
@@ -37,11 +42,23 @@ namespace
 		return GetScreenPassTextureViewportParameters(FScreenPassTextureViewport(Extent));
 	}
 
-	FVector4 ToWeight4(float W) { return FVector4(W, W, W, 0.0f); }
+	FVector4f ToWeight4(float W) { return FVector4f(W, W, W, 0.0f); }
 
-	FVector4 ToTint4(const FLinearColor& Tint)
+	FVector4f ToTint4(const FLinearColor& Tint)
 	{
-		return FVector4(FMath::Clamp(Tint.R, 0.0f, 8.0f), FMath::Clamp(Tint.G, 0.0f, 8.0f), FMath::Clamp(Tint.B, 0.0f, 8.0f), 1.0f);
+		return FVector4f(FMath::Clamp(Tint.R, 0.0f, 8.0f), FMath::Clamp(Tint.G, 0.0f, 8.0f), FMath::Clamp(Tint.B, 0.0f, 8.0f), 1.0f);
+	}
+
+	// UE5.7 移除了 GetScreenPassTextureViewportTransform（4.26 ScreenPass.inl），本地保留其语义：
+	// Transform(Source, Destination) 把 Source UV 映射到 Destination UV，
+	// Scale = DstExtent / SrcExtent，Bias = DstMin - Scale * SrcMin（UV 空间）。
+	FVector4f GetUVTransformScaleBias(
+		const FScreenPassTextureViewportParameters& Source,
+		const FScreenPassTextureViewportParameters& Destination)
+	{
+		const FVector2f Scale = Destination.UVViewportSize / Source.UVViewportSize;
+		const FVector2f Bias = Destination.UVViewportMin - Scale * Source.UVViewportMin;
+		return FVector4f(Scale.X, Scale.Y, Bias.X, Bias.Y);
 	}
 
 	FIntPoint Halve(FIntPoint InSize)
@@ -70,18 +87,20 @@ void FTrueGlowViewExtension::BeginRenderViewFamily(FSceneViewFamily& InViewFamil
 	Params = FTrueGlowShaderBridge::GetParamsSnapshot();
 }
 
-bool FTrueGlowViewExtension::IsActiveThisFrameInContext(FSceneViewExtensionContext& Context) const
+bool FTrueGlowViewExtension::IsActiveThisFrame_Internal(const FSceneViewExtensionContext& Context) const
 {
 	return TrueGlowCVars::IsEnabled() && FTrueGlowShaderBridge::GetParamsSnapshot().bEnabled;
 }
 
 void FTrueGlowViewExtension::SubscribeToPostProcessingPass(
 	EPostProcessingPass Pass,
-	FAfterPassCallbackDelegateArray& InOutPassCallbacks,
+	const FSceneView& InView,
+	FPostProcessingPassDelegateArray& InOutPassCallbacks,
 	bool bIsPassEnabled)
 {
-	// MotionBlur 槽位的 after-pass 在 4.26 无条件执行（FPostProcessing::Process 中位于
-	// TAA 之后、曝光/Bloom/tonemap 之前的 HDR 线性段），是唯一稳定的 HDR 注入点。
+	// MotionBlur 槽位的 after-pass 在 5.7 对应 BL_SceneColorBeforeBloom（TAA 之后、
+	// 曝光/Bloom/tonemap 之前的 HDR 线性段），PostProcessing.cpp 中无条件执行，
+	// 是唯一稳定的 HDR 注入点（与 4.26 行为一致）。
 	if (Pass == EPostProcessingPass::MotionBlur)
 	{
 		InOutPassCallbacks.Add(FAfterPassCallbackDelegate::CreateRaw(
@@ -94,7 +113,9 @@ FScreenPassTexture FTrueGlowViewExtension::AfterMotionBlur_RenderThread(
 	const FSceneView& View,
 	const FPostProcessMaterialInputs& Inputs)
 {
-	FScreenPassTexture SceneColor = Inputs.GetInput(EPostProcessMaterialInput::SceneColor);
+	// UE5.7：GetInput 返回 FScreenPassTextureSlice，需 CopyFromSlice 转回完整纹理引用
+	FScreenPassTexture SceneColor = FScreenPassTexture::CopyFromSlice(
+		GraphBuilder, Inputs.GetInput(EPostProcessMaterialInput::SceneColor));
 
 	if (!SceneColor.IsValid() || SceneColor.Texture == nullptr)
 	{
@@ -144,20 +165,23 @@ FScreenPassTexture FTrueGlowViewExtension::AfterMotionBlur_RenderThread(
 
 	RDG_EVENT_SCOPE(GraphBuilder, "TrueGlow");
 
-	// 禁用通道的黑色占位（clear binding 为黑，无需真正渲染）
+	// 禁用通道的黑色占位（clear binding 为黑）
 	FRDGTextureRef BlackDummy = CreateGlowTexture(GraphBuilder, FIntPoint(4, 4), TEXT("TrueGlow.Black"));
+	// UE5.7 RDG 校验：被读取的纹理必须先被某个 pass 写入（4.26 容忍 clear-binding 占位，
+	// 5.7 的 RenderGraphValidation 会报 "was never written to" 并连锁导致下游断言）。
+	AddClearRenderTargetPass(GraphBuilder, BlackDummy, FLinearColor::Black);
 
 	// ------------------------------------------------------------------
 	// 0) BrightPass：软阈值 + 4-tap 降到 1/2（bloom 链用；streak 独立阈值时再跑一次）
-	auto AddBrightHalfPass = [&](float Threshold, float Knee, const FVector4& Tint, const TCHAR* Name) -> FRDGTextureRef
+		auto AddBrightHalfPass = [&](float Threshold, float Knee, const FVector4f& Tint, const TCHAR* Name) -> FRDGTextureRef
 	{
 		const FScreenPassTextureViewportParameters HalfParams = GetExactViewportParams(HalfSize);
-		// 引擎语义：Transform(Source, Destination) 把 Source UV 映射到 Destination UV（ScreenPass.inl:168）。
+		// 引擎语义：Transform(Source, Destination) 把 Source UV 映射到 Destination UV
+		// （4.26 ScreenPass.inl:168，本地 GetUVTransformScaleBias 保留）。
 		// 本 pass 需要"输出(½res) UV → 场景 UV"，故 Source=Half、Destination=Scene。
 		// 传反时恒等视口（游戏）不受影响，但池化纹理（编辑器 ViewRect≠Extent）会把
 		// 场景内容按 Size² 压向左上角 → 辉光与光源错位。
-		const FScreenPassTextureViewportTransform Transform =
-			GetScreenPassTextureViewportTransform(HalfParams, SceneParams);
+		const FVector4f InputUVScaleBias = GetUVTransformScaleBias(HalfParams, SceneParams);
 
 		FRDGTextureRef Target = CreateGlowTexture(GraphBuilder, HalfSize, Name);
 
@@ -165,7 +189,7 @@ FScreenPassTexture FTrueGlowViewExtension::AfterMotionBlur_RenderThread(
 			GraphBuilder.AllocParameters<FTrueGlowBrightDownsamplePS::FParameters>();
 		Prm->Input = SceneParams;
 		Prm->Output = HalfParams;
-		Prm->InputUVScaleBias = FVector4(Transform.Scale.X, Transform.Scale.Y, Transform.Bias.X, Transform.Bias.Y);
+		Prm->InputUVScaleBias = InputUVScaleBias;
 		Prm->InputTexture = SceneColor.Texture;
 		Prm->InputSampler = BilinearClampSampler;
 		Prm->Threshold = Threshold;
@@ -185,7 +209,7 @@ FScreenPassTexture FTrueGlowViewExtension::AfterMotionBlur_RenderThread(
 	if (bNeedBright)
 	{
 		BrightHalf = AddBrightHalfPass(P.BloomThreshold, P.BloomKnee,
-			FVector4(
+			FVector4f(
 				P.BloomLevelTints[0].R * P.BloomBrightMultiplier,
 				P.BloomLevelTints[0].G * P.BloomBrightMultiplier,
 				P.BloomLevelTints[0].B * P.BloomBrightMultiplier,
@@ -194,12 +218,12 @@ FScreenPassTexture FTrueGlowViewExtension::AfterMotionBlur_RenderThread(
 	}
 
 	// 通用降采样 lambda（作用于我们自己的等尺寸纹理，UV 变换恒等）
-	auto AddDownsamplePass = [&](FRDGTextureRef Src, FIntPoint SrcExtent, FRDGTextureRef Dst, FIntPoint DstExtent, const FVector4& Tint, const TCHAR* Name)
+		auto AddDownsamplePass = [&](FRDGTextureRef Src, FIntPoint SrcExtent, FRDGTextureRef Dst, FIntPoint DstExtent, const FVector4f& Tint, const TCHAR* Name)
 	{
 		FTrueGlowDownsamplePS::FParameters* Prm = GraphBuilder.AllocParameters<FTrueGlowDownsamplePS::FParameters>();
 		Prm->Input = GetExactViewportParams(SrcExtent);
 		Prm->Output = GetExactViewportParams(DstExtent);
-		Prm->InputUVScaleBias = FVector4(1, 1, 0, 0);
+		Prm->InputUVScaleBias = FVector4f(1, 1, 0, 0);
 		Prm->InputTexture = Src;
 		Prm->InputSampler = BilinearClampSampler;
 		Prm->Tint = Tint;
@@ -222,16 +246,16 @@ FScreenPassTexture FTrueGlowViewExtension::AfterMotionBlur_RenderThread(
 		if (P.bGlareEnabled || !P.bStreakOwnThreshold)
 		{
 			QuarterBase = CreateGlowTexture(GraphBuilder, QuarterSize, TEXT("TrueGlow.QuarterBase"));
-			AddDownsamplePass(BrightHalf, HalfSize, QuarterBase, QuarterSize, FVector4(1, 1, 1, 1), TEXT("Quarter"));
+			AddDownsamplePass(BrightHalf, HalfSize, QuarterBase, QuarterSize, FVector4f(1, 1, 1, 1), TEXT("Quarter"));
 		}
 
 		if (bStreakFamily && P.bStreakOwnThreshold)
 		{
 			// 独立阈值链：SceneColor → 阈值亮部(½) → ¼（RealBloom 同款独立阈值能力）
 			FRDGTextureRef StreakBrightHalf = AddBrightHalfPass(P.StreakThreshold, P.BloomKnee,
-				FVector4(1, 1, 1, 1), TEXT("StreakBrightHalf"));
+				FVector4f(1, 1, 1, 1), TEXT("StreakBrightHalf"));
 			StreakQuarterBase = CreateGlowTexture(GraphBuilder, QuarterSize, TEXT("TrueGlow.StreakQuarterBase"));
-			AddDownsamplePass(StreakBrightHalf, HalfSize, StreakQuarterBase, QuarterSize, FVector4(1, 1, 1, 1), TEXT("StreakQuarter"));
+			AddDownsamplePass(StreakBrightHalf, HalfSize, StreakQuarterBase, QuarterSize, FVector4f(1, 1, 1, 1), TEXT("StreakQuarter"));
 		}
 	}
 	FRDGTextureRef StreakBase = StreakQuarterBase ? StreakQuarterBase : QuarterBase;
@@ -247,7 +271,7 @@ FScreenPassTexture FTrueGlowViewExtension::AfterMotionBlur_RenderThread(
 		{
 			MipSz[m] = Halve(MipSz[m - 1]);
 			MipTex[m] = CreateGlowTexture(GraphBuilder, MipSz[m], *FString::Printf(TEXT("TrueGlow.StreakMip%d"), m));
-			AddDownsamplePass(MipTex[m - 1], MipSz[m - 1], MipTex[m], MipSz[m], FVector4(1, 1, 1, 1),
+			AddDownsamplePass(MipTex[m - 1], MipSz[m - 1], MipTex[m], MipSz[m], FVector4f(1, 1, 1, 1),
 				*FString::Printf(TEXT("StreakMip%d"), m));
 		}
 	}
@@ -274,7 +298,7 @@ FScreenPassTexture FTrueGlowViewExtension::AfterMotionBlur_RenderThread(
 		Prm->StreakMip2Sampler = BilinearClampSampler;
 		Prm->StreakMip3 = MipTex[3];
 		Prm->StreakMip3Sampler = BilinearClampSampler;
-		Prm->Direction = Direction;
+		Prm->Direction = FVector2f(Direction);
 		Prm->D0 = D0;
 		Prm->Growth = Growth;
 		Prm->Taps = MipTaps;
@@ -282,8 +306,8 @@ FScreenPassTexture FTrueGlowViewExtension::AfterMotionBlur_RenderThread(
 		// RDG 要求绑定参数非空：无累加源时用黑纹理占位（AccumMul=0 时着色器分支不产生贡献）
 		Prm->AccumTexture = AccumSrc ? AccumSrc : BlackDummy;
 		Prm->AccumSampler = BilinearClampSampler;
-		Prm->AccumMul = FVector4(AccumMul.R, AccumMul.G, AccumMul.B, 1.0f);
-		Prm->SelfTint = FVector4(SelfTint.R, SelfTint.G, SelfTint.B, 1.0f);
+		Prm->AccumMul = FVector4f(AccumMul.R, AccumMul.G, AccumMul.B, 1.0f);
+		Prm->SelfTint = FVector4f(SelfTint.R, SelfTint.G, SelfTint.B, 1.0f);
 		Prm->RenderTargets[0] = FRenderTargetBinding(Dst, ERenderTargetLoadAction::ENoAction);
 
 		TShaderMapRef<FTrueGlowStreakMipPS> Shader(ShaderMap);
@@ -312,7 +336,7 @@ FScreenPassTexture FTrueGlowViewExtension::AfterMotionBlur_RenderThread(
 			FRDGTextureRef Target = CreateGlowTexture(GraphBuilder, Extent, *FString::Printf(TEXT("TrueGlow.L%d"), i));
 			const FLinearColor& Tint = P.BloomLevelTints[i];
 			AddDownsamplePass(LevelTextures.Last(), LevelExtents.Last(), Target, Extent,
-				FVector4(Tint.R, Tint.G, Tint.B, 1.0f), *FString::Printf(TEXT("Down.L%d"), i));
+				FVector4f(Tint.R, Tint.G, Tint.B, 1.0f), *FString::Printf(TEXT("Down.L%d"), i));
 			LevelTextures.Add(Target);
 			LevelExtents.Add(Extent);
 		}
@@ -340,10 +364,10 @@ FScreenPassTexture FTrueGlowViewExtension::AfterMotionBlur_RenderThread(
 					Prm->Output = GetExactViewportParams(Extent);
 					Prm->InputTexture = Current;
 					Prm->InputSampler = BilinearClampSampler;
-					Prm->Direction = Direction;
+					Prm->Direction = FVector2f(Direction);
 					Prm->Radius = BlurRadius;
 					Prm->Sigma = Sigma;
-					Prm->DirectionalScale = P.BloomScale;
+					Prm->DirectionalScale = FVector2f(P.BloomScale);
 					Prm->RenderTargets[0] = FRenderTargetBinding(Target, ERenderTargetLoadAction::ENoAction);
 
 					TShaderMapRef<FTrueGlowBlurPS> Shader(ShaderMap);
@@ -442,7 +466,7 @@ FScreenPassTexture FTrueGlowViewExtension::AfterMotionBlur_RenderThread(
 			Prm->Output = GetExactViewportParams(QuarterSize);
 			Prm->InputTexture = Src;
 			Prm->InputSampler = BilinearClampSampler;
-			Prm->Direction = Direction;
+			Prm->Direction = FVector2f(Direction);
 			Prm->StepPixels = StepPx;
 			Prm->Taps = Taps;
 			Prm->Attenuation = Attenuation;
@@ -577,7 +601,7 @@ FScreenPassTexture FTrueGlowViewExtension::AfterMotionBlur_RenderThread(
 		Prm->StreakMip2Sampler = BilinearClampSampler;
 		Prm->StreakMip3 = MipTex[3];
 		Prm->StreakMip3Sampler = BilinearClampSampler;
-		Prm->DirPixel = FVector2D(FMath::Cos(AngRad), FMath::Sin(AngRad));
+		Prm->DirPixel = FVector2f(FMath::Cos(AngRad), FMath::Sin(AngRad));
 		Prm->D0 = 1.5f;
 		Prm->MaxDist = FMath::Max(4.0f, P.SpeedLinesLength * HeightScale);
 		Prm->Taps = 24;
@@ -658,7 +682,7 @@ FScreenPassTexture FTrueGlowViewExtension::AfterMotionBlur_RenderThread(
 		Prm->Output = GetExactViewportParams(QuarterSize);
 		Prm->InputTexture = StreakBase;
 		Prm->InputSampler = BilinearClampSampler;
-		Prm->LightPos = P.GodRaysLightPos;
+		Prm->LightPos = FVector2f(P.GodRaysLightPos);
 		Prm->RayLength = P.GodRaysLength;
 		Prm->Decay = P.GodRaysDecay;
 		Prm->Density = P.GodRaysDensity;
@@ -689,7 +713,7 @@ FScreenPassTexture FTrueGlowViewExtension::AfterMotionBlur_RenderThread(
 		FTrueGlowCompositePS::FParameters* Prm = GraphBuilder.AllocParameters<FTrueGlowCompositePS::FParameters>();
 		Prm->Scene = SceneParams;
 		Prm->Output = OutParams;
-		Prm->SceneUVScaleBias = FVector4(
+		Prm->SceneUVScaleBias = FVector4f(
 			SceneParams.UVViewportSize.X, SceneParams.UVViewportSize.Y,
 			SceneParams.UVViewportMin.X, SceneParams.UVViewportMin.Y);
 		Prm->SceneTexture = SceneColor.Texture;
@@ -698,10 +722,10 @@ FScreenPassTexture FTrueGlowViewExtension::AfterMotionBlur_RenderThread(
 		Prm->BloomSampler = BilinearClampSampler;
 		Prm->BloomMul = P.bBloomEnabled
 			? ToWeight4(FMath::Max(0.0f, P.BloomIntensity))
-			: FVector4(0, 0, 0, 0);
+			: FVector4f(0, 0, 0, 0);
 		Prm->StreakDualLineSepUV = (P.bStreakDualLine && P.bStreakEnabled)
-			? FVector2D(0.0f, P.StreakDualLineSeparation / 1080.0f)
-			: FVector2D(0, 0);
+			? FVector2f(0.0f, P.StreakDualLineSeparation / 1080.0f)
+			: FVector2f(0, 0);
 		Prm->StreakDualLineIntensity = (P.bStreakDualLine && P.bStreakEnabled)
 			? FMath::Clamp(P.StreakDualLineIntensity, 0.0f, 1.0f)
 			: 0.0f;
