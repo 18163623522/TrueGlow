@@ -14,7 +14,7 @@
 	"IsBetaVersion": true,
 	"IsExperimentalVersion": false,
 	"Installed": false,
-	"EngineVersion": "5.7.0",
+	"EngineVersion": "5.8.0",
 	"Modules": [
 		{
 			"Name": "TrueGlowShaders",
