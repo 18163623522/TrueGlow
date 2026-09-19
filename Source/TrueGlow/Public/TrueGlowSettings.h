@@ -28,6 +28,20 @@ enum class ETrueGlowKernelShape : uint8
 	Cross    UMETA(DisplayName = "十字 Cross"),
 };
 
+UENUM()
+enum class ETrueGlowDownsampleKernel : uint8
+{
+	Box4Tap  UMETA(DisplayName = "Box 4-tap（锐利默认）"),
+	COD13Tap UMETA(DisplayName = "COD 13-tap（Jimenez 柔化）"),
+};
+
+UENUM()
+enum class ETrueGlowUpsampleMethod : uint8
+{
+	TentWeight      UMETA(DisplayName = "Tent + 权重（默认）"),
+	ScatterGaussian UMETA(DisplayName = "Scatter 高斯（URP 风格）"),
+};
+
 /**
  * TrueGlow 全局配置。
  * 注意：故意不继承 UDeveloperSettings——插件运行时模块在 Default 相位加载，
@@ -79,6 +93,15 @@ public:
 
 	UPROPERTY(EditAnywhere, Config, Category = "泛光 Bloom", meta = (DisplayName = "金字塔层数 Levels", ToolTip = "1-8 级，越多光晕越宽", ClampMin = "1", ClampMax = "8", ClampType = "int"))
 	int32 BloomLevels = 6;
+
+	UPROPERTY(EditAnywhere, Config, Category = "泛光 Bloom", meta = (DisplayName = "降采样核 DownsampleKernel", ToolTip = "金字塔降采样滤波核：Box 4-tap=锐利快；COD 13-tap=Jimenez 十字+对角+角点加权，更柔、更抗高亮点闪烁"))
+	ETrueGlowDownsampleKernel BloomDownsampleKernel = ETrueGlowDownsampleKernel::Box4Tap;
+
+	UPROPERTY(EditAnywhere, Config, Category = "泛光 Bloom", meta = (DisplayName = "升采样方式 UpsampleMethod", ToolTip = "粗级→细级合并方式：Tent+权重=默认金字塔合并；Scatter 高斯=Unity URP 式可控半径 9-tap + 逐层 Scatter 累积（能量感更弥散）"))
+	ETrueGlowUpsampleMethod BloomUpsampleMethod = ETrueGlowUpsampleMethod::TentWeight;
+
+	UPROPERTY(EditAnywhere, Config, Category = "泛光 Bloom", meta = (DisplayName = "Scatter 半径 ScatterRadius", ToolTip = "Scatter 高斯模式的采样半径（0.5-3）：越大每层扩散越宽", ClampMin = "0.5", ClampMax = "3", EditCondition = "BloomUpsampleMethod == ETrueGlowUpsampleMethod::ScatterGaussian"))
+	float BloomScatterRadius = 0.85f;
 
 	UPROPERTY(EditAnywhere, Config, Category = "泛光 Bloom", meta = (DisplayName = "每级模糊半径 BlurRadius", ToolTip = "每级高斯模糊半径（像素），0 = 关", ClampMin = "0", ClampMax = "16"))
 	float BloomBlurRadius = 3.0f;

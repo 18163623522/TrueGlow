@@ -1,6 +1,7 @@
 // Copyright pengxiwei. All Rights Reserved.
 
-// 通用 4-tap box 降采样（带 tint）。仅用于 TrueGlow 自己的等尺寸纹理（UV 恒等映射）。
+// 通用降采样（带 tint）。仅用于 TrueGlow 自己的等尺寸纹理（UV 恒等映射）。
+// Kernel: 0 = 4-tap box（默认，锐利）；1 = COD:AW 13-tap（Jimenez '14，更柔更抗闪烁）。
 
 #include "/Engine/Private/Common.ush"
 #include "/Engine/Private/ScreenPass.ush"
@@ -13,6 +14,14 @@ SCREEN_PASS_TEXTURE_VIEWPORT(Output)
 
 float4 InputUVScaleBias;
 float4 Tint;
+uint Kernel;
+
+float4 SampleClamped(float2 UV)
+{
+	return Texture2DSampleLevel(
+		InputTexture, InputSampler,
+		clamp(UV, Input_UVViewportBilinearMin, Input_UVViewportBilinearMax), 0);
+}
 
 void MainPS(float4 SvPosition : SV_POSITION, out float4 OutColor : SV_Target0)
 {
@@ -21,10 +30,36 @@ void MainPS(float4 SvPosition : SV_POSITION, out float4 OutColor : SV_Target0)
 
 	const float2 Off = Input_ExtentInverse;
 
-	float4 S0 = Texture2DSampleLevel(InputTexture, InputSampler, clamp(InUV + Off * float2(-1.0, -1.0), Input_UVViewportBilinearMin, Input_UVViewportBilinearMax), 0);
-	float4 S1 = Texture2DSampleLevel(InputTexture, InputSampler, clamp(InUV + Off * float2( 1.0, -1.0), Input_UVViewportBilinearMin, Input_UVViewportBilinearMax), 0);
-	float4 S2 = Texture2DSampleLevel(InputTexture, InputSampler, clamp(InUV + Off * float2(-1.0,  1.0), Input_UVViewportBilinearMin, Input_UVViewportBilinearMax), 0);
-	float4 S3 = Texture2DSampleLevel(InputTexture, InputSampler, clamp(InUV + Off * float2( 1.0,  1.0), Input_UVViewportBilinearMin, Input_UVViewportBilinearMax), 0);
+	if (Kernel == 1)
+	{
+		// COD: Advanced Warfare 风格 13-tap：中心 + 十字(±2) + 对角(±1) + 角点(±2)
+		const float dx = Off.x;
+		const float dy = Off.y;
 
-	OutColor = ((S0 + S1 + S2 + S3) * 0.25) * Tint;
+		float4 S;
+		S  = SampleClamped(InUV) * 0.125f;
+		S += (SampleClamped(InUV + float2(-2.0f * dx,  2.0f * dy))
+			+ SampleClamped(InUV + float2( 2.0f * dx,  2.0f * dy))
+			+ SampleClamped(InUV + float2(-2.0f * dx, -2.0f * dy))
+			+ SampleClamped(InUV + float2( 2.0f * dx, -2.0f * dy))) * 0.03125f;
+		S += (SampleClamped(InUV + float2( 0.0f,  2.0f * dy))
+			+ SampleClamped(InUV + float2(-2.0f * dx, 0.0f))
+			+ SampleClamped(InUV + float2( 2.0f * dx, 0.0f))
+			+ SampleClamped(InUV + float2( 0.0f, -2.0f * dy))) * 0.0625f;
+		S += (SampleClamped(InUV + float2(-dx,  dy))
+			+ SampleClamped(InUV + float2( dx,  dy))
+			+ SampleClamped(InUV + float2(-dx, -dy))
+			+ SampleClamped(InUV + float2( dx, -dy))) * 0.125f;
+
+		OutColor = S * Tint;
+	}
+	else
+	{
+		float4 S0 = SampleClamped(InUV + Off * float2(-1.0, -1.0));
+		float4 S1 = SampleClamped(InUV + Off * float2( 1.0, -1.0));
+		float4 S2 = SampleClamped(InUV + Off * float2(-1.0,  1.0));
+		float4 S3 = SampleClamped(InUV + Off * float2( 1.0,  1.0));
+
+		OutColor = ((S0 + S1 + S2 + S3) * 0.25) * Tint;
+	}
 }

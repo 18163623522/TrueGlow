@@ -249,6 +249,7 @@ FScreenPassTexture FTrueGlowViewExtension::AfterMotionBlur_RenderThread(
 		Prm->InputTexture = Src;
 		Prm->InputSampler = BilinearClampSampler;
 		Prm->Tint = Tint;
+		Prm->Kernel = P.BloomDownsampleKernel;
 		Prm->RenderTargets[0] = FRenderTargetBinding(Dst, ERenderTargetLoadAction::ENoAction);
 
 		TShaderMapRef<FTrueGlowDownsamplePS> Shader(ShaderMap);
@@ -456,6 +457,9 @@ FScreenPassTexture FTrueGlowViewExtension::AfterMotionBlur_RenderThread(
 			Prm->HighTexture = LevelTextures[i];   // 细级（同输出分辨率）
 			Prm->HighSampler = BilinearClampSampler;
 			Prm->Weight = ToWeight4(P.BloomLevelWeights[i + 1]);
+			Prm->Method = P.BloomUpsampleMethod;
+			Prm->Radius = P.BloomScatterRadius;
+			Prm->Scatter = 0.99f;   // URP 逐层累积系数
 			Prm->RenderTargets[0] = FRenderTargetBinding(Target, ERenderTargetLoadAction::ENoAction);
 
 			TShaderMapRef<FTrueGlowTentUpsampleAddPS> Shader(ShaderMap);

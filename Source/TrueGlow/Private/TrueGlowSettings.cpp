@@ -16,6 +16,9 @@ FTrueGlowParams UTrueGlowSettings::BuildParams() const
 	P.BloomKnee = FMath::Clamp(BloomKnee, 0.0f, 1.0f);
 	P.BloomBrightMultiplier = FMath::Max(0.0f, BloomBrightMultiplier);
 	P.BloomLevels = FMath::Clamp(BloomLevels, 1, 8);
+	P.BloomDownsampleKernel = static_cast<int32>(BloomDownsampleKernel);
+	P.BloomUpsampleMethod = static_cast<int32>(BloomUpsampleMethod);
+	P.BloomScatterRadius = FMath::Clamp(BloomScatterRadius, 0.5f, 3.0f);
 	P.BloomBlurRadius = FMath::Max(0.0f, BloomBlurRadius);
 	P.GaussianIterations = FMath::Clamp(GaussianIterations, 1, 3);
 	P.BloomKernelShape = static_cast<int32>(BloomKernelShape);
