@@ -55,6 +55,7 @@ public:
 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, InputTexture)
 		SHADER_PARAMETER_SAMPLER(SamplerState, InputSampler)
 		SHADER_PARAMETER(FVector4f, Tint)
+		SHADER_PARAMETER(uint32, Kernel)   // 0=Box 4-tap 1=COD 13-tap
 		RENDER_TARGET_BINDING_SLOTS()
 	END_SHADER_PARAMETER_STRUCT()
 
@@ -106,6 +107,9 @@ public:
 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, HighTexture)
 		SHADER_PARAMETER_SAMPLER(SamplerState, HighSampler)
 		SHADER_PARAMETER(FVector4f, Weight)
+		SHADER_PARAMETER(uint32, Method)   // 0=Tent+Weight 1=Scatter 高斯
+		SHADER_PARAMETER(float, Radius)    // Scatter 模式 9-tap 高斯半径
+		SHADER_PARAMETER(float, Scatter)   // Scatter 模式逐层累积系数
 		RENDER_TARGET_BINDING_SLOTS()
 	END_SHADER_PARAMETER_STRUCT()
 

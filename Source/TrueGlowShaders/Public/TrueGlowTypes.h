@@ -21,6 +21,9 @@ struct FTrueGlowParams
 	float BloomKnee = 0.6f;
 	float BloomBrightMultiplier = 1.0f; // 过阈值能量增益（REAL BLOOM 的 bright-pass multiplier）
 	int32 BloomLevels = 6;          // 1..8
+	int32 BloomDownsampleKernel = 0; // 降采样核：0=Box 4-tap 1=COD 13-tap（Jimenez 柔化）
+	int32 BloomUpsampleMethod = 0;   // 升采样合并：0=Tent+权重 1=Scatter 高斯（URP 风格）
+	float BloomScatterRadius = 0.85f; // Scatter 模式 9-tap 高斯半径（0.5-3）
 	float BloomBlurRadius = 3.0f;   // 每级高斯半径（像素，0 = 关）
 	int32 GaussianIterations = 2;   // 1..2 每级 H/V 模糊迭代数（高斯感柔化）
 	int32 BloomKernelShape = 0;     // 卷积核形状：0=高斯（分离卷积） 1=圆盘 2=六边形 3=十字
