@@ -12,6 +12,8 @@
 #include "RenderGraph.h"
 #include "RenderGraphUtils.h"
 #include "SceneView.h"
+#include "SceneInterface.h"
+#include "Engine/World.h"
 #include "RHI.h"
 #include "RHIStaticStates.h"
 #include "Shader.h"
@@ -132,6 +134,26 @@ FScreenPassTexture FTrueGlowViewExtension::AfterMotionBlur_RenderThread(
 	if (!P.bEnabled || bSkipSceneCapture)
 	{
 		return SceneColor;
+	}
+
+	// 反射捕获无条件旁路：捕获纹理会被材质/反射反复采样，带辉光会造成反馈污染
+	if (View.bIsReflectionCapture)
+	{
+		return SceneColor;
+	}
+
+	// 世界类型白名单：材质编辑器预览、Niagara 预览、资产缩略图等 EditorPreview 世界
+	// 不跑辉光（隐形性能杀手）；主编辑器视口(Editor)、PIE、打包游戏(Game) 正常生效。
+	if (View.Family && View.Family->Scene)
+	{
+		if (const UWorld* World = View.Family->Scene->GetWorld())
+		{
+			const EWorldType::Type WorldType = World->WorldType;
+			if (WorldType != EWorldType::Editor && WorldType != EWorldType::Game && WorldType != EWorldType::PIE)
+			{
+				return SceneColor;
+			}
+		}
 	}
 
 	const FIntPoint FullSize = SceneColor.ViewRect.Size();
