@@ -1,4 +1,6 @@
-﻿using UnrealBuildTool;
+// Copyright pengxiwei. All Rights Reserved.
+
+using UnrealBuildTool;
 
 public class TrueGlow : ModuleRules
 {

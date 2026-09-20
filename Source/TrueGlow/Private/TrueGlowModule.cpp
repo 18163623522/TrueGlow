@@ -1,74 +1,98 @@
-﻿// Copyright pengxiwei. All Rights Reserved.
+// Copyright pengxiwei. All Rights Reserved.
 
 #include "TrueGlowSettings.h"
-#include "TrueGlowBlueprintLibrary.h"
 #include "TrueGlowShaderBridge.h"
+#include "TrueGlowLightCollector.h"
+#include "TrueGlowPerfGovernor.h"
+#include "TrueGlowPresets.h"
 
 #include "HAL/IConsoleManager.h"
+
+#include "Containers/Ticker.h"
 #include "Modules/ModuleManager.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogTrueGlowMain, Log, All);
 
-#define LOCTEXT_NAMESPACE "TrueGlow"
-
 /**
- * TrueGlow 主模块（Default 相位）：UCLASS 设置 + 预设 + 控制台命令。
- * shader 声明与视图扩展在 TrueGlowShaders 模块（PostConfigInit，见其注释）。
+ * TrueGlow v2 主模块（Default 相位）：注册 Settings provider，
+ * 渲染线程扩展每帧经桥读最新参数（改面板即生效）。
+ * M3 起挂光源收集器 Tick；M4 起挂性能管家。
  */
 class FTrueGlowModule : public IModuleInterface
 {
 public:
 	virtual void StartupModule() override
 	{
-		// 参数桥：渲染线程扩展每帧经此读 Project Settings
 		FTrueGlowShaderBridge::SetParamsProvider([]()
 		{
 			return UTrueGlowSettings::Get()->BuildParams();
 		});
 
-		UE_LOG(LogTrueGlowMain, Log, TEXT("TrueGlow main module up; settings provider registered."));
+		// 接管引擎泛光：记录原值，插件卸载时还原
+		IConsoleVariable* EngineBloom = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Bloom.Enable"));
+		if (EngineBloom)
+		{
+			SavedEngineBloom = EngineBloom->GetInt();
+			if (UTrueGlowSettings::Get()->bEnabled && UTrueGlowSettings::Get()->bTakeOverEngineBloom)
+			{
+				EngineBloom->Set(0);
+			}
+		}
+
+		TickerHandle = FTSTicker::GetCoreTicker().AddTicker(
+			TEXT("TrueGlowLightCollector"), 0.0f,
+			[](float DeltaTime)
+			{
+				FTrueGlowLightCollector::Tick(DeltaTime);
+				FTrueGlowPerfGovernor::Tick(DeltaTime);
+				return true;
+			});
+
+		UE_LOG(LogTrueGlowMain, Log, TEXT("TrueGlow v2 main module up; settings provider registered."));
 	}
 
 	virtual void ShutdownModule() override
 	{
+		// 还原引擎泛光开关
+		if (IConsoleVariable* EngineBloom = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Bloom.Enable")))
+		{
+			EngineBloom->Set(SavedEngineBloom);
+		}
+
+		if (TickerHandle.IsValid())
+		{
+			FTSTicker::GetCoreTicker().RemoveTicker(TickerHandle);
+			TickerHandle.Reset();
+		}
 		FTrueGlowShaderBridge::SetParamsProvider(FTrueGlowShaderBridge::FParamsProvider());
 	}
+
+private:
+	FTSTicker::FDelegateHandle TickerHandle;
+	int32 SavedEngineBloom = 1;
 };
 
-// ---------------------------------------------------------------------------
-// 控制台命令
-
-static FAutoConsoleCommand GTrueGlowApplyPreset(
+// 控制台：应用预设
+static FAutoConsoleCommand GTGApplyPreset(
 	TEXT("tg.ApplyPreset"),
-	TEXT("tg.ApplyPreset <WuWa|Neon|Subtle> — apply preset to TrueGlow settings and persist."),
+	TEXT("tg.ApplyPreset <WuWa|Neon|Combat|Soft> — apply preset, persist."),
 	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
 	{
-		if (Args.Num() < 1)
+		if (Args.Num() >= 1)
 		{
-			UE_LOG(LogTrueGlowMain, Warning, TEXT("Usage: tg.ApplyPreset <WuWa|Neon|Subtle>"));
-			return;
+			UTrueGlowSettings* S = UTrueGlowSettings::Get();
+			if (TrueGlowPresets::ApplyByName(Args[0], *S))
+			{
+				const UEnum* Enum = StaticEnum<ETrueGlowPreset>();
+				const FString Name = Enum ? Enum->GetNameStringByValue(int64(Enum->GetValueByNameString(Args[0]))) : FString();
+				S->Preset = Enum && Enum->GetValueByNameString(Args[0]) != INDEX_NONE
+					? static_cast<ETrueGlowPreset>(Enum->GetValueByNameString(Args[0])) : ETrueGlowPreset::Custom;
+				S->SaveConfig();
+				UE_LOG(LogTrueGlowMain, Log, TEXT("TrueGlow preset '%s' applied."), *Args[0]);
+				return;
+			}
 		}
-		UTrueGlowSettings* Settings = UTrueGlowSettings::Get();
-		if (TrueGlowPresets::ApplyByName(Args[0], *Settings))
-		{
-			Settings->SaveConfig();
-			UE_LOG(LogTrueGlowMain, Log, TEXT("TrueGlow preset '%s' applied."), *Args[0]);
-		}
-		else
-		{
-			UE_LOG(LogTrueGlowMain, Warning, TEXT("Unknown preset '%s'."), *Args[0]);
-		}
+		UE_LOG(LogTrueGlowMain, Warning, TEXT("Usage: tg.ApplyPreset <WuWa|Neon|Combat|Soft>"));
 	}));
-
-static FAutoConsoleCommand GTrueGlowSetupVolume(
-	TEXT("tg.SetupVolume"),
-	TEXT("Spawn/find a global PostProcessVolume that disables the engine bloom (TrueGlow replaces it)."),
-	FConsoleCommandDelegate::CreateLambda([]()
-	{
-		UTrueGlowBlueprintLibrary::SetupEngineBloomOffVolume();
-		UE_LOG(LogTrueGlowMain, Log, TEXT("tg.SetupVolume: engine bloom off (global PostProcessVolume)."));
-	}));
-
-#undef LOCTEXT_NAMESPACE
 
 IMPLEMENT_MODULE(FTrueGlowModule, TrueGlow)

@@ -1,0 +1,123 @@
+// Copyright pengxiwei. All Rights Reserved.
+
+// S6 全分辨率合成：Scene + Bloom * Intensity（HDR 加法），饱和度收口。
+// 子矩形安全（编辑器池化纹理 ViewRect != Extent）：
+// 输出纹理与输入 SceneColor 同 extent、只写 ViewRect 子矩形，UV 按子矩形换算。
+// DebugStage>0 时把中间纹理直接上屏（Reinhard 压缩便于观察 HDR）。
+
+#include "/Engine/Private/Common.ush"
+#include "/Engine/Private/ScreenPass.ush"
+#include "/Plugin/TrueGlow/Private/TG_Common.ush"
+
+Texture2D SceneTexture;
+SamplerState SceneSampler;
+
+SCREEN_PASS_TEXTURE_VIEWPORT(Scene)
+SCREEN_PASS_TEXTURE_VIEWPORT(Output)
+
+float4 SceneUVScaleBias;
+
+Texture2D BloomTexture;
+SamplerState BloomSampler;
+
+Texture2D StreakTexture;
+SamplerState StreakSampler;
+float StreakIntensity;
+
+Texture2D GlareTexture;
+SamplerState GlareSampler;
+float GlareIntensity;
+
+Texture2D FlareTexture;
+SamplerState FlareSampler;
+float FlareIntensity;
+
+Texture2D GodRaysTexture;
+SamplerState GodRaysSampler;
+float GodRaysIntensity;
+
+Texture2D SpeedLinesTexture;
+SamplerState SpeedLinesSampler;
+float SpeedLinesIntensity;
+
+// ---- 电影质感（高级）----
+Texture2D FilmSoftTexture;    // 金字塔粗级纹理（电影柔光源）
+SamplerState FilmSoftSampler;
+float LensDirtIntensity;
+float FilmSoftIntensity;
+float DualTintStrength;
+float4 WarmCoreColor;
+float4 CoolFringeColor;
+float BloomDispersion;
+
+Texture2D DebugTexture;   // tg.Debug.Stage 对应的中间纹理（无调试时绑 BlackDummy）
+SamplerState DebugSampler;
+int DebugStage;
+
+float BloomIntensity;
+float GlowSaturation;
+
+void MainPS(float4 SvPosition : SV_POSITION, out float4 OutColor : SV_Target0)
+{
+	// SvPosition 在输出纹理上位于 ViewRect 子矩形内 → 先换算到视口 UV [0,1]
+	const float2 TexUV = SvPosition.xy * Output_ExtentInverse;
+	const float2 UV = (TexUV - Output_UVViewportMin) / max(Output_UVViewportSize, float2(0.0001, 0.0001));
+
+	if (DebugStage >= 1 && DebugStage <= 6)
+	{
+		float3 D = Texture2DSampleLevel(DebugTexture, DebugSampler, clamp(UV, 0.0.xx, 1.0.xx), 0).rgb;
+		D = TGSanitize(D);
+		OutColor = float4(D / (1.0 + D), 1.0);   // Reinhard：HDR 中间结果压到可视范围
+		return;
+	}
+
+	const float2 SceneUV = clamp(
+		UV * SceneUVScaleBias.xy + SceneUVScaleBias.zw,
+		Scene_UVViewportBilinearMin, Scene_UVViewportBilinearMax);
+
+	const float2 SafeUV = clamp(UV, 0.0.xx, 1.0.xx);
+
+	float3 Scene = Texture2DSampleLevel(SceneTexture, SceneSampler, SceneUV, 0).rgb;
+	float3 Bloom = Texture2DSampleLevel(BloomTexture, BloomSampler, SafeUV, 0).rgb;
+	Bloom = TGSanitize(Bloom);
+
+	// 径向色散：辉光层三通道径向偏移（不碰场景色）
+	if (BloomDispersion > 0.001)
+	{
+		const float2 DirC = (UV - 0.5) * BloomDispersion * 0.01;
+		Bloom = float3(
+			Texture2DSampleLevel(BloomTexture, BloomSampler, clamp(UV + DirC, 0.0.xx, 1.0.xx), 0).r,
+			Bloom.r,
+			Texture2DSampleLevel(BloomTexture, BloomSampler, clamp(UV - DirC, 0.0.xx, 1.0.xx), 0).b);
+	}
+
+	Bloom = Bloom * BloomIntensity;
+	Bloom = lerp(TGLuma(Bloom).xxx, Bloom, GlowSaturation);
+
+	float3 Streak = TGSanitize(Texture2DSampleLevel(StreakTexture, StreakSampler, SafeUV, 0).rgb) * StreakIntensity;
+	float3 Glare = TGSanitize(Texture2DSampleLevel(GlareTexture, GlareSampler, SafeUV, 0).rgb) * GlareIntensity;
+	float3 Flare = TGSanitize(Texture2DSampleLevel(FlareTexture, FlareSampler, SafeUV, 0).rgb) * FlareIntensity;
+
+	// ---- 电影质感作用域：泛光 + 光条 ----
+	float3 Glow = Bloom + Streak;
+
+	if (LensDirtIntensity > 0.001)
+	{
+		Glow *= (1.0 + (TGProceduralDirt(UV) - 0.3) * LensDirtIntensity);
+	}
+
+	if (DualTintStrength > 0.001)
+	{
+		const float L = saturate(TGLuma(Glow) * 0.5);
+		const float3 TintCol = lerp(CoolFringeColor.rgb, WarmCoreColor.rgb, L);
+		Glow = lerp(Glow, Glow * TintCol, DualTintStrength);
+	}
+
+	// 电影柔光：金字塔粗级宽晕低频层
+	float3 FilmSoft = TGSanitize(Texture2DSampleLevel(FilmSoftTexture, FilmSoftSampler, SafeUV, 0).rgb) * FilmSoftIntensity;
+
+	float3 GodRays = Texture2DSampleLevel(GodRaysTexture, GodRaysSampler, SafeUV, 0).rgb * GodRaysIntensity;
+	float3 SpeedLines = TGSanitize(Texture2DSampleLevel(SpeedLinesTexture, SpeedLinesSampler, SafeUV, 0).rgb) * SpeedLinesIntensity;
+
+	OutColor = float4(Scene + Glow + Glare + Flare + FilmSoft + GodRays + SpeedLines, 1.0);
+}

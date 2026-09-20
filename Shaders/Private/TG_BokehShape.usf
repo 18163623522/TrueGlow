@@ -1,7 +1,8 @@
 // Copyright pengxiwei. All Rights Reserved.
 
-// 卷积核形状整形：把高斯结果向 bokeh 形状核（圆盘/六边形/十字）混合。
-// 3 环 × 8 tap 圆环采样（环间 22.5° 错位），tap 权重由形状距离场决定 → 等效形状核卷积。
+// 高级：卷积核形状整形（bokeh）。把金字塔层结果向形状核（圆盘/六边形/十字）混合。
+// 3 环 × 8 tap 圆环采样（环间 22.5° 错位），tap 权重由形状距离场决定。
+// v1 验证算法迁移；v2 只作用于金字塔较粗的层。
 
 #include "/Engine/Private/Common.ush"
 #include "/Engine/Private/ScreenPass.ush"
@@ -20,17 +21,14 @@ float ShapeWeight(float2 P /* 单位核空间 [-1,1] */)
 {
 	if (Shape == 0)
 	{
-		// 圆盘 bokeh：硬边 + 约 1/8 边宽羽化
 		return saturate((1.0 - length(P)) * 8.0);
 	}
 	else if (Shape == 1)
 	{
-		// 六边形光圈距离场
 		float2 Q = abs(P);
 		const float HexDist = max(Q.x * 0.8660254 + Q.y * 0.5, Q.y);
 		return saturate((1.0 - HexDist) * 8.0);
 	}
-	// 十字：双轴脊线
 	float2 Q = abs(P);
 	return max(exp(-Q.x * 5.0), exp(-Q.y * 5.0));
 }

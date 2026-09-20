@@ -2,8 +2,15 @@
 
 #pragma once
 
-// Jimenez 风格软阈值：膝区二次抬升、高于阈值线性，Knee→0 退化为硬阈值。
-float3 TrueGlowSoftThreshold(float3 Color, float Threshold, float Knee)
+// TrueGlow v2 共享函数库。
+
+float TGLuma(float3 Color)
+{
+	return dot(Color, float3(0.299, 0.587, 0.114));
+}
+
+// Jimenez 软阈值：膝区二次抬升、高于阈值线性，Knee→0 退化为硬阈值。
+float3 TGSoftThreshold(float3 Color, float Threshold, float Knee)
 {
 	float3 Result = float3(0.0, 0.0, 0.0);
 
@@ -37,23 +44,8 @@ float3 TrueGlowSoftThreshold(float3 Color, float Threshold, float Knee)
 	return Result;
 }
 
-// 保亮度染色（RealBloom 同款思路）：白色 = 保留源色；非白按“距白的程度”向 Tint×源亮度 过渡，
-// 颜色改变而能量不变，最后乘强度。
-float3 TrueGlowApplyTint(float3 Src, float3 Tint, float Intensity)
-{
-	float TintStrength = length(Tint - float3(1.0, 1.0, 1.0)) * 0.57735; // / sqrt(3)
-
-	if (TintStrength < 0.01)
-	{
-		return Src * Intensity;
-	}
-
-	float Luma = dot(Src, float3(0.299, 0.587, 0.114));
-	return lerp(Src, Tint * Luma, TintStrength) * Intensity;
-}
-
 // COD:AW 式 9-tap tent（覆盖 4x4 像素区域，双线性权重 1-2-1）
-float4 TrueGlowTent9(Texture2D Tex, SamplerState Samp, float2 UV, float2 Texel)
+float4 TGTent9(Texture2D Tex, SamplerState Samp, float2 UV, float2 Texel)
 {
 	float4 C00 = Texture2DSampleLevel(Tex, Samp, UV + Texel * float2(-1.0, -1.0), 0);
 	float4 C10 = Texture2DSampleLevel(Tex, Samp, UV + Texel * float2( 0.0, -1.0), 0);
@@ -70,31 +62,61 @@ float4 TrueGlowTent9(Texture2D Tex, SamplerState Samp, float2 UV, float2 Texel)
 	        C02 + 2.0 * C12 + C22) / 16.0;
 }
 
+// NaN/Inf 清洗 + HDR 上限裁切（极端亮像素会把整条链染成坏值）
+float3 TGSanitize(float3 Color)
+{
+	if (any(isnan(Color)) || any(isinf(Color)))
+	{
+		return float3(0.0, 0.0, 0.0);
+	}
+	return min(Color, 1000.0.xxx);
+}
+
+// 保亮度染色（白色 = 保留源色；非白按"距白的程度"向 Tint×源亮度 过渡）
+float3 TGApplyTint(float3 Src, float3 Tint)
+{
+	const float TintStrength = length(Tint - float3(1.0, 1.0, 1.0)) * 0.57735; // / sqrt(3)
+
+	if (TintStrength < 0.01)
+	{
+		return Src;
+	}
+
+	const float Luma = TGLuma(Src);
+	return lerp(Src, Tint * Luma, TintStrength);
+}
+
 // ---------------------------------------------------------------------------
-// 程序化镜头污渍（脏镜头光晕用）
-float TrueGlowHash21(float2 P)
+// 程序化镜头污渍（脏镜头光晕用，v1 迁移）
+float TGHash21(float2 P)
 {
 	return frac(sin(dot(P, float2(127.1, 311.7))) * 43758.5453);
 }
 
-float TrueGlowVNoise(float2 P)
+float TGVNoise(float2 P)
 {
 	float2 I = floor(P);
 	float2 F = frac(P);
 	F = F * F * (3.0 - 2.0 * F);
-	float A = TrueGlowHash21(I);
-	float B = TrueGlowHash21(I + float2(1, 0));
-	float C = TrueGlowHash21(I + float2(0, 1));
-	float D = TrueGlowHash21(I + float2(1, 1));
+	float A = TGHash21(I);
+	float B = TGHash21(I + float2(1, 0));
+	float C = TGHash21(I + float2(0, 1));
+	float D = TGHash21(I + float2(1, 1));
 	return lerp(lerp(A, B, F.x), lerp(C, D, F.x), F.y);
 }
 
 // 横向拉伸的两层噪声 + 中心干净边缘脏（镜头污渍分布特征）
-float TrueGlowProceduralDirt(float2 UV)
+float TGProceduralDirt(float2 UV)
 {
 	float2 SM = float2(UV.x * 0.35, UV.y * 0.9);
-	float N = TrueGlowVNoise(SM * 7.0) * 0.65 + TrueGlowVNoise(SM * 23.0 + 37.0) * 0.35;
+	float N = TGVNoise(SM * 7.0) * 0.65 + TGVNoise(SM * 23.0 + 37.0) * 0.35;
 	N = pow(saturate(N * 1.5 - 0.38), 2.0);
 	float Vig = smoothstep(0.32, 0.95, length(UV - 0.5));
 	return saturate(N * lerp(0.3, 1.0, Vig));
+}
+
+// 交错梯度噪声（GodRays 抖动去条带）
+float TGInterleavedGradientNoise(float2 P)
+{
+	return frac(52.9829189 * frac(dot(P, float2(0.06711056, 0.00583715))));
 }

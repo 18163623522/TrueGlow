@@ -1,0 +1,101 @@
+// Copyright pengxiwei. All Rights Reserved.
+
+// S4 镜头光斑：真实光源位置驱动 + 遮挡调制。
+// 幻影沿"光源 → 屏幕中心"轴镜像分布（逐个尺寸衰减 + 径向色散），
+// 光环为光源处的彩虹环。光斑能量 × 光源处亮部图能量（被遮挡/变暗/出画 = 0）。
+// 输出 1/4 分辨率 FlareTex。
+
+#include "/Engine/Private/Common.ush"
+#include "/Engine/Private/ScreenPass.ush"
+#include "/Plugin/TrueGlow/Private/TG_Common.ush"
+
+Texture2D OcclusionTexture;   // 1/4 亮部图：遮挡调制源
+SamplerState OcclusionSampler;
+
+SCREEN_PASS_TEXTURE_VIEWPORT(Input)
+SCREEN_PASS_TEXTURE_VIEWPORT(Output)
+
+float4 LightScreen[16];       // xy=屏幕UV z=强度权重(0..1) w=在屏标记(>=1)
+int LightCount;
+
+float GhostIntensity;
+float GhostSpacing;
+float GhostDispersal;
+uint GhostCount;
+float HaloIntensity;
+float HaloRadius;
+
+float3 OcclusionAt(float2 LP)
+{
+	// mip 3：最粗的稳定读数，小遮挡物不会让光斑高频闪烁
+	const float3 C = Texture2DSampleLevel(OcclusionTexture, OcclusionSampler, clamp(LP, 0.0.xx, 1.0.xx), 3).rgb;
+	return TGSanitize(C);
+}
+
+void MainPS(float4 SvPosition : SV_POSITION, out float4 OutColor : SV_Target0)
+{
+	const float2 UV = SvPosition.xy * Output_ExtentInverse;
+
+	float3 Acc = 0.0.xxx;
+
+	[unroll]
+	for (int li = 0; li < 16; ++li)
+	{
+		if (li >= LightCount) { break; }
+
+		const float4 L = LightScreen[li];
+		if (L.w < 0.5) { continue; }
+
+		const float2 LP = L.xy;
+
+		// 遮挡调制：光源处的亮部能量决定光斑生死
+		const float Vis = smoothstep(0.02, 0.4, TGLuma(OcclusionAt(LP))) * L.z;
+		if (Vis <= 0.001) { continue; }
+
+		const float2 ToCenter = float2(0.5, 0.5) - LP;
+		const float AxisLen = max(length(ToCenter), 1e-4);
+		const float2 AxisDir = ToCenter / AxisLen;
+
+		// ---- 幻影：沿 光源→中心→镜像 轴分布 ----
+		[unroll]
+		for (uint g = 0; g < 8; ++g)
+		{
+			if (g >= GhostCount) { break; }
+
+			const float T = (float(g) + 1.0) * GhostSpacing;
+			const float2 Pg = LP + ToCenter * 2.0 * T;
+
+			// 逐幻影尺寸/亮度变化（确定性哈希）
+			const float H = frac(sin(float(g) * 91.7 + li * 13.1) * 43758.5453);
+			const float Size = lerp(0.012, 0.10, H);
+			const float Weight = (1.0 - 0.55 * saturate(T)) * lerp(0.55, 1.0, H);
+
+			const float D = length(UV - Pg);
+			const float Disp = GhostDispersal * 0.004;
+
+			// 径向色散的彩虹边（r 外扩、b 内收）
+			const float FR = exp(-pow(max(D - Disp, 0.0) / Size, 2.0) * 3.0);
+			const float FG = exp(-pow(D / Size, 2.0) * 3.0);
+			const float FB = exp(-pow(max(D + Disp, 0.0) / Size, 2.0) * 3.0);
+
+			Acc += float3(FR, FG, FB) * Weight * Vis;
+		}
+
+		// ---- 光环：光源处的彩虹环 ----
+		if (HaloIntensity > 0.001)
+		{
+			const float2 ToLight = UV - LP;
+			const float DL = length(ToLight);
+			const float Ring = exp(-pow((DL - HaloRadius) / 0.008, 2.0));
+
+			if (Ring > 0.001)
+			{
+				const float Angle = atan2(ToLight.y, ToLight.x);
+				const float3 Rainbow = float3(sin(Angle), sin(Angle + 2.094), sin(Angle + 4.188)) * 0.5 + 0.5;
+				Acc += Rainbow * Ring * HaloIntensity * Vis;
+			}
+		}
+	}
+
+	OutColor = float4(Acc * GhostIntensity, 1.0);
+}
