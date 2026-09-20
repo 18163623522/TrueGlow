@@ -9,6 +9,14 @@
 
 ### 目标
 
+0. **零引擎崩溃（P0，优先级高于一切观感与性能目标）**：v1 移植期踩过的每类崩溃在本设计中都有结构性对策——
+   - SRV 无效 fatal assert（v1 踩过：CreateFromScreenPassTexture 需 TexCreate_ShaderResource）→ 所有中间纹理统一 `RenderTargetable | ShaderResource` 双标志，由单一 helper 创建；
+   - RDG "read but never written" ensure（v1 踩过）→ 所有被采样的纹理必须先经写入 pass，包括 BlackDummy 这类常量纹理走 AddClearRenderTargetPass；
+   - 输入 SceneColor 无效 → 每个 pass 入口先 `IsValid()` 检查，无效即整段跳过（静默、不崩）；
+   - 世界类型 / 反射捕获 / SceneCapture / 小视口 → v1 验证过的守卫全部保留；
+   - 尺寸下限 → 每级金字塔 `Max(1, size/2)`，视口极小时全管线自动短路；
+   - 光源数组越界 → CPU 侧硬截断 16 个，shader 侧 `[unroll]` 定长循环；
+   - 每个里程碑必须过"编辑器开关插件 + 拖视口 + PIE 进出"冒烟测试才算完成。
 1. **鸣潮级辉光观感**，三个调校基准（同时作为默认预设 WuWa 的调校目标）：
    - 夜景灯光：亮芯锐利不糊、光晕衰减快、横向光条拉出电影感、暗部干净
    - 战斗特效：粒子亮芯锐、外晕饱满有能量感、亮而不溢出、色彩饱和通透
