@@ -11,9 +11,16 @@
 namespace TrueGlowCVars
 {
 	// 总开关（与面板 bEnabled 相与）
-	bool IsEnabled();
+	TRUEGLOWSHADERS_API bool IsEnabled();
 	// tg.Debug.Stage：0=关，1..6 = 把对应段中间纹理直接上屏（逐段调校工具）
-	int32 GetDebugStage();
+	TRUEGLOWSHADERS_API int32 GetDebugStage();
+	// 渲染线程读（管线编排用）
+	TRUEGLOWSHADERS_API int32 GetDebugStage_RenderThread();
 	// tg.Tier：-1=自动（性能管家），0..4 = 手动档（Minimal/Fast/Medium/High/Ultra）
-	int32 GetTierOverride();
+	TRUEGLOWSHADERS_API int32 GetTierOverride();
+
+	// ---- 数值覆盖（负值 = 不覆盖面板；供控制台实时调参）----
+	TRUEGLOWSHADERS_API float BloomIntensityOverride();
+	TRUEGLOWSHADERS_API float BloomThresholdOverride();
+	TRUEGLOWSHADERS_API int32 BloomLevelsOverride();
 }

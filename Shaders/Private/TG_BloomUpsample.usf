@@ -1,0 +1,32 @@
+// Copyright pengxiwei. All Rights Reserved.
+
+// S2b 金字塔升采样合并：9-tap tent、紧半径（1.0 texel）、逐层双色温渐层。
+// Out = High(UV) + Tent9(Low) * Tint * Weight
+// Tint = lerp(InnerTint, OuterTint, 层级 t)——粗级（外晕）偏冷、细级（亮芯）保原色。
+
+#include "/Engine/Private/Common.ush"
+#include "/Engine/Private/ScreenPass.ush"
+#include "/Plugin/TrueGlow/Private/TG_Common.ush"
+
+Texture2D InputTexture;   // 粗级（低分辨率）
+SamplerState InputSampler;
+
+Texture2D HighTexture;    // 细级（与输出同分辨率）
+SamplerState HighSampler;
+
+SCREEN_PASS_TEXTURE_VIEWPORT(Input)
+SCREEN_PASS_TEXTURE_VIEWPORT(Output)
+
+float4 Tint;
+float Weight;
+
+void MainPS(float4 SvPosition : SV_POSITION, out float4 OutColor : SV_Target0)
+{
+	const float2 UV = SvPosition.xy * Output_ExtentInverse;
+	const float2 InUV = clamp(UV, Input_UVViewportBilinearMin, Input_UVViewportBilinearMax);
+
+	const float4 High = Texture2DSampleLevel(HighTexture, HighSampler, UV, 0);
+	const float4 Low = TGTent9(InputTexture, InputSampler, InUV, Input_ExtentInverse);
+
+	OutColor = High + Low * Tint * Weight;
+}

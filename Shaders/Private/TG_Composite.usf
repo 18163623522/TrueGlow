@@ -1,0 +1,55 @@
+// Copyright pengxiwei. All Rights Reserved.
+
+// S6 全分辨率合成：Scene + Bloom * Intensity（HDR 加法），饱和度收口。
+// 子矩形安全（编辑器池化纹理 ViewRect != Extent）：
+// 输出纹理与输入 SceneColor 同 extent、只写 ViewRect 子矩形，UV 按子矩形换算。
+// DebugStage>0 时把中间纹理直接上屏（Reinhard 压缩便于观察 HDR）。
+
+#include "/Engine/Private/Common.ush"
+#include "/Engine/Private/ScreenPass.ush"
+#include "/Plugin/TrueGlow/Private/TG_Common.ush"
+
+Texture2D SceneTexture;
+SamplerState SceneSampler;
+
+SCREEN_PASS_TEXTURE_VIEWPORT(Scene)
+SCREEN_PASS_TEXTURE_VIEWPORT(Output)
+
+float4 SceneUVScaleBias;
+
+Texture2D BloomTexture;
+SamplerState BloomSampler;
+
+Texture2D DebugTexture;   // tg.Debug.Stage 对应的中间纹理（无调试时绑 BlackDummy）
+SamplerState DebugSampler;
+int DebugStage;
+
+float BloomIntensity;
+float GlowSaturation;
+
+void MainPS(float4 SvPosition : SV_POSITION, out float4 OutColor : SV_Target0)
+{
+	// SvPosition 在输出纹理上位于 ViewRect 子矩形内 → 先换算到视口 UV [0,1]
+	const float2 TexUV = SvPosition.xy * Output_ExtentInverse;
+	const float2 UV = (TexUV - Output_UVViewportMin) / max(Output_UVViewportSize, float2(0.0001, 0.0001));
+
+	if (DebugStage == 1 || DebugStage == 2)
+	{
+		float3 D = Texture2DSampleLevel(DebugTexture, DebugSampler, clamp(UV, 0.0.xx, 1.0.xx), 0).rgb;
+		D = TGSanitize(D);
+		OutColor = float4(D / (1.0 + D), 1.0);   // Reinhard：HDR 中间结果压到可视范围
+		return;
+	}
+
+	const float2 SceneUV = clamp(
+		UV * SceneUVScaleBias.xy + SceneUVScaleBias.zw,
+		Scene_UVViewportBilinearMin, Scene_UVViewportBilinearMax);
+
+	float3 Scene = Texture2DSampleLevel(SceneTexture, SceneSampler, SceneUV, 0).rgb;
+	float3 Bloom = Texture2DSampleLevel(BloomTexture, BloomSampler, clamp(UV, 0.0.xx, 1.0.xx), 0).rgb;
+
+	Bloom = TGSanitize(Bloom) * BloomIntensity;
+	Bloom = lerp(TGLuma(Bloom).xxx, Bloom, GlowSaturation);
+
+	OutColor = float4(Scene + Bloom, 1.0);
+}

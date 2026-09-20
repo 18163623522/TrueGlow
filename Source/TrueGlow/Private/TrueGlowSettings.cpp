@@ -1,0 +1,39 @@
+// Copyright pengxiwei. All Rights Reserved.
+
+#include "TrueGlowSettings.h"
+#include "TrueGlowCVars.h"
+
+#include "HAL/IConsoleManager.h"
+#include "Misc/ConfigCacheIni.h"
+
+FTrueGlowParams UTrueGlowSettings::BuildParams() const
+{
+	FTrueGlowParams P;
+	P.bEnabled = bEnabled;
+	P.bAllowSceneCapture = bAllowSceneCapture;
+	P.bBloomEnabled = bBloomEnabled;
+	P.BloomIntensity = BloomIntensity;
+	P.BloomThreshold = BloomThreshold;
+	P.BloomKnee = BloomKnee;
+	P.BloomLevels = BloomLevels;
+	P.BloomInnerTint = BloomInnerTint;
+	P.BloomOuterTint = BloomOuterTint;
+	P.GlowSaturation = GlowSaturation;
+
+	// CVar 运行时覆盖（负值 = 不覆盖；供控制台实时调参）
+	if (TrueGlowCVars::BloomIntensityOverride() >= 0.0f) { P.BloomIntensity = TrueGlowCVars::BloomIntensityOverride(); }
+	if (TrueGlowCVars::BloomThresholdOverride() >= 0.0f) { P.BloomThreshold = TrueGlowCVars::BloomThresholdOverride(); }
+	if (TrueGlowCVars::BloomLevelsOverride() >= 1) { P.BloomLevels = TrueGlowCVars::BloomLevelsOverride(); }
+	return P;
+}
+
+#if WITH_EDITOR
+void UTrueGlowSettings::PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent)
+{
+	Super::PostEditChangeProperty(PropertyChangedEvent);
+	if (PropertyChangedEvent.Property)
+	{
+		SaveConfig();
+	}
+}
+#endif

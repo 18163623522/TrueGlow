@@ -1,0 +1,58 @@
+// Copyright pengxiwei. All Rights Reserved.
+
+// S1 亮部提取：4-tap Karis 平均（按亮度反加权，抑制高亮点降采样闪烁）
+// → 清洗 → 软阈值。输出 1/2 分辨率 BrightTex，是后续所有段的共用输入。
+
+#include "/Engine/Private/Common.ush"
+#include "/Engine/Private/ScreenPass.ush"
+#include "/Plugin/TrueGlow/Private/TG_Common.ush"
+
+Texture2D InputTexture;
+SamplerState InputSampler;
+
+SCREEN_PASS_TEXTURE_VIEWPORT(Input)
+SCREEN_PASS_TEXTURE_VIEWPORT(Output)
+
+float4 InputUVScaleBias;
+float Threshold;
+float Knee;
+
+float3 SampleSafe(float2 UV)
+{
+	// 越界 tap 直接返黑：池化纹理 ViewRect 之外是未初始化显存
+	const float2 UVMin = Input_UVViewportMin;
+	const float2 UVMax = Input_UVViewportMin + Input_UVViewportSize;
+	if (UV.x < UVMin.x || UV.y < UVMin.y || UV.x > UVMax.x || UV.y > UVMax.y)
+	{
+		return float3(0.0, 0.0, 0.0);
+	}
+
+	const float3 Color = Texture2DSampleLevel(
+		InputTexture, InputSampler,
+		clamp(UV, Input_UVViewportBilinearMin, Input_UVViewportBilinearMax), 0).rgb;
+
+	return TGSanitize(Color);
+}
+
+void MainPS(float4 SvPosition : SV_POSITION, out float4 OutColor : SV_Target0)
+{
+	const float2 UV = SvPosition.xy * Output_ExtentInverse;
+	const float2 InUV = UV * InputUVScaleBias.xy + InputUVScaleBias.zw;
+
+	const float2 Off = Input_ExtentInverse;
+
+	const float3 S0 = SampleSafe(InUV + Off * float2(-1.0, -1.0));
+	const float3 S1 = SampleSafe(InUV + Off * float2( 1.0, -1.0));
+	const float3 S2 = SampleSafe(InUV + Off * float2(-1.0,  1.0));
+	const float3 S3 = SampleSafe(InUV + Off * float2( 1.0,  1.0));
+
+	// Karis 平均：亮 tap 权重低，孤立高亮点（萤火虫）不污染结果
+	const float W0 = 1.0 / (1.0 + max(S0.r, max(S0.g, S0.b)));
+	const float W1 = 1.0 / (1.0 + max(S1.r, max(S1.g, S1.b)));
+	const float W2 = 1.0 / (1.0 + max(S2.r, max(S2.g, S2.b)));
+	const float W3 = 1.0 / (1.0 + max(S3.r, max(S3.g, S3.b)));
+
+	const float3 Karis = (S0 * W0 + S1 * W1 + S2 * W2 + S3 * W3) / max(W0 + W1 + W2 + W3, 1e-5);
+
+	OutColor = float4(TGSoftThreshold(Karis, Threshold, Knee), 0.0);
+}

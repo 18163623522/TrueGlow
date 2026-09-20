@@ -25,11 +25,30 @@ TAutoConsoleVariable<int32> GCVarTGTier(
 	TEXT("-1=auto (perf governor). 0..4 = manual Minimal/Fast/Medium/High/Ultra."),
 	ECVF_Default);
 
+TAutoConsoleVariable<float> GCVarTGBloomIntensity(
+	TEXT("tg.Bloom.Intensity"), -1.0f,
+	TEXT(">= 0 overrides BloomIntensity from settings."),
+	ECVF_Default);
+
+TAutoConsoleVariable<float> GCVarTGBloomThreshold(
+	TEXT("tg.Bloom.Threshold"), -1.0f,
+	TEXT(">= 0 overrides BloomThreshold from settings."),
+	ECVF_Default);
+
+TAutoConsoleVariable<int32> GCVarTGBloomLevels(
+	TEXT("tg.Bloom.Levels"), -1,
+	TEXT(">= 1 overrides BloomLevels from settings (1..6)."),
+	ECVF_Default);
+
 namespace TrueGlowCVars
 {
 	bool IsEnabled() { return GCVarTGEnable.GetValueOnGameThread() != 0; }
 	int32 GetDebugStage() { return GCVarTGDebugStage.GetValueOnGameThread(); }
+	int32 GetDebugStage_RenderThread() { return GCVarTGDebugStage.GetValueOnRenderThread(); }
 	int32 GetTierOverride() { return GCVarTGTier.GetValueOnGameThread(); }
+	float BloomIntensityOverride() { return GCVarTGBloomIntensity.GetValueOnGameThread(); }
+	float BloomThresholdOverride() { return GCVarTGBloomThreshold.GetValueOnGameThread(); }
+	int32 BloomLevelsOverride() { return GCVarTGBloomLevels.GetValueOnGameThread(); }
 }
 
 // ---------------------------------------------------------------------------

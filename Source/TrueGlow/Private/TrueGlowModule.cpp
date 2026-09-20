@@ -1,5 +1,6 @@
 // Copyright pengxiwei. All Rights Reserved.
 
+#include "TrueGlowSettings.h"
 #include "TrueGlowShaderBridge.h"
 
 #include "Modules/ModuleManager.h"
@@ -7,16 +8,26 @@
 DEFINE_LOG_CATEGORY_STATIC(LogTrueGlowMain, Log, All);
 
 /**
- * TrueGlow v2 主模块（Default 相位）。
- * M1.4 起在此注册 Settings provider；M3 起挂光源收集器 Tick；M4 起挂性能管家。
- * M0 仅保证模块可加载、桥可用（provider 未注册时返回默认参数 = 插件静默直通）。
+ * TrueGlow v2 主模块（Default 相位）：注册 Settings provider，
+ * 渲染线程扩展每帧经桥读最新参数（改面板即生效）。
+ * M3 起挂光源收集器 Tick；M4 起挂性能管家。
  */
 class FTrueGlowModule : public IModuleInterface
 {
 public:
 	virtual void StartupModule() override
 	{
-		UE_LOG(LogTrueGlowMain, Log, TEXT("TrueGlow v2 main module up."));
+		FTrueGlowShaderBridge::SetParamsProvider([]()
+		{
+			return UTrueGlowSettings::Get()->BuildParams();
+		});
+
+		UE_LOG(LogTrueGlowMain, Log, TEXT("TrueGlow v2 main module up; settings provider registered."));
+	}
+
+	virtual void ShutdownModule() override
+	{
+		FTrueGlowShaderBridge::SetParamsProvider(FTrueGlowShaderBridge::FParamsProvider());
 	}
 };
 

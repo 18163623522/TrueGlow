@@ -1,0 +1,51 @@
+// Copyright pengxiwei. All Rights Reserved.
+
+// S2a 金字塔降采样：COD:AW 13-tap（角点/十字/对角加权的抗闪烁核）。
+// 无阈值——阈值只在 S1 做一次。金字塔内部纹理 ViewRect == Extent（恒等映射）。
+
+#include "/Engine/Private/Common.ush"
+#include "/Engine/Private/ScreenPass.ush"
+#include "/Plugin/TrueGlow/Private/TG_Common.ush"
+
+Texture2D InputTexture;
+SamplerState InputSampler;
+
+SCREEN_PASS_TEXTURE_VIEWPORT(Input)
+SCREEN_PASS_TEXTURE_VIEWPORT(Output)
+
+float3 Tap(float2 UV)
+{
+	return Texture2DSampleLevel(
+		InputTexture, InputSampler,
+		clamp(UV, Input_UVViewportBilinearMin, Input_UVViewportBilinearMax), 0).rgb;
+}
+
+void MainPS(float4 SvPosition : SV_POSITION, out float4 OutColor : SV_Target0)
+{
+	const float2 UV = SvPosition.xy * Output_ExtentInverse;
+
+	const float dx = Input_ExtentInverse.x;
+	const float dy = Input_ExtentInverse.y;
+
+	const float3 a = Tap(UV + float2(-2.0 * dx,  2.0 * dy));
+	const float3 b = Tap(UV + float2( 0.0,       2.0 * dy));
+	const float3 c = Tap(UV + float2( 2.0 * dx,  2.0 * dy));
+	const float3 d = Tap(UV + float2(-2.0 * dx,  0.0));
+	const float3 e = Tap(UV);
+	const float3 f = Tap(UV + float2( 2.0 * dx,  0.0));
+	const float3 g = Tap(UV + float2(-2.0 * dx, -2.0 * dy));
+	const float3 h = Tap(UV + float2( 0.0,      -2.0 * dy));
+	const float3 i = Tap(UV + float2( 2.0 * dx, -2.0 * dy));
+
+	const float3 j = Tap(UV + float2(-dx,  dy));
+	const float3 k = Tap(UV + float2( dx,  dy));
+	const float3 l = Tap(UV + float2(-dx, -dy));
+	const float3 m = Tap(UV + float2( dx, -dy));
+
+	float3 Color = e * 0.125;
+	Color += (a + c + g + i) * 0.03125;
+	Color += (b + d + f + h) * 0.0625;
+	Color += (j + k + l + m) * 0.125;
+
+	OutColor = float4(Color, 1.0);
+}
