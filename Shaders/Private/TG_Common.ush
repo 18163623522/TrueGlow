@@ -71,3 +71,17 @@ float3 TGSanitize(float3 Color)
 	}
 	return min(Color, 1000.0.xxx);
 }
+
+// 保亮度染色（白色 = 保留源色；非白按"距白的程度"向 Tint×源亮度 过渡）
+float3 TGApplyTint(float3 Src, float3 Tint)
+{
+	const float TintStrength = length(Tint - float3(1.0, 1.0, 1.0)) * 0.57735; // / sqrt(3)
+
+	if (TintStrength < 0.01)
+	{
+		return Src;
+	}
+
+	const float Luma = TGLuma(Src);
+	return lerp(Src, Tint * Luma, TintStrength);
+}

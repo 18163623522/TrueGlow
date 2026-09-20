@@ -1,0 +1,63 @@
+// Copyright pengxiwei. All Rights Reserved.
+
+// S3 横向光条（anamorphic streak）：4 级级联横向模糊，间距逐级翻倍（无断层、无stepping）。
+// Stage==0（首级）先做"阈值倍率"额外裁切（只留最亮核）+ 保亮度染色；
+// Stage 1..3 为纯横向扩展。输出 1/4 分辨率 StreakTex。
+
+#include "/Engine/Private/Common.ush"
+#include "/Engine/Private/ScreenPass.ush"
+#include "/Plugin/TrueGlow/Private/TG_Common.ush"
+
+Texture2D InputTexture;
+SamplerState InputSampler;
+
+SCREEN_PASS_TEXTURE_VIEWPORT(Input)
+SCREEN_PASS_TEXTURE_VIEWPORT(Output)
+
+float ThresholdCut;    // 额外亮度裁切（(Mul-1)*BloomThreshold），0 = 与泛光共阈值
+float4 Tint;
+float Spacing;         // 本级 tap 间距（texel）
+float Attenuation;     // 指数衰减：越大光条收得越紧
+uint Stage;
+
+float3 ReadBase(float2 UV)
+{
+	float3 C = Texture2DSampleLevel(
+		InputTexture, InputSampler,
+		clamp(UV, Input_UVViewportBilinearMin, Input_UVViewportBilinearMax), 0).rgb;
+	C = TGSanitize(C);
+	C = max(0.0.xxx, C - ThresholdCut.xxx);
+	return TGApplyTint(C, Tint.rgb);
+}
+
+void MainPS(float4 SvPosition : SV_POSITION, out float4 OutColor : SV_Target0)
+{
+	const float2 UV = SvPosition.xy * Output_ExtentInverse;
+
+	float3 Acc = 0.0.xxx;
+	float WSum = 0.0;
+
+	[unroll]
+	for (int j = -4; j <= 4; ++j)
+	{
+		const float W = (j == 0) ? 1.0 : exp(-abs(j) * Attenuation);
+		const float2 SampleUV = UV + float2(j * Spacing * Input_ExtentInverse.x, 0.0);
+
+		float3 C;
+		if (Stage == 0)
+		{
+			C = ReadBase(SampleUV);
+		}
+		else
+		{
+			C = Texture2DSampleLevel(
+				InputTexture, InputSampler,
+				clamp(SampleUV, Input_UVViewportBilinearMin, Input_UVViewportBilinearMax), 0).rgb;
+		}
+
+		Acc += C * W;
+		WSum += W;
+	}
+
+	OutColor = float4(Acc / max(WSum, 1e-5), 1.0);
+}

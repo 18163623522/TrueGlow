@@ -24,6 +24,17 @@ FTrueGlowParams UTrueGlowSettings::BuildParams() const
 	if (TrueGlowCVars::BloomIntensityOverride() >= 0.0f) { P.BloomIntensity = TrueGlowCVars::BloomIntensityOverride(); }
 	if (TrueGlowCVars::BloomThresholdOverride() >= 0.0f) { P.BloomThreshold = TrueGlowCVars::BloomThresholdOverride(); }
 	if (TrueGlowCVars::BloomLevelsOverride() >= 1) { P.BloomLevels = TrueGlowCVars::BloomLevelsOverride(); }
+	P.bStreakEnabled = bStreakEnabled;
+	P.StreakIntensity = StreakIntensity;
+	P.StreakTint = StreakTint;
+	P.StreakLength = StreakLength;
+	P.StreakThickness = StreakThickness;
+	P.StreakThresholdMul = StreakThresholdMul;
+	P.bGlareEnabled = bGlareEnabled;
+	P.GlareIntensity = GlareIntensity;
+	P.GlareDirections = GlareDirections;
+	P.GlareRadius = GlareRadius;
+	P.GlareThresholdMul = GlareThresholdMul;
 	return P;
 }
 

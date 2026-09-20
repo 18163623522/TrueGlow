@@ -84,6 +84,12 @@ BEGIN_SHADER_PARAMETER_STRUCT(FTGCompositeParameters, )
 	SHADER_PARAMETER_SAMPLER(SamplerState, SceneSampler)
 	SHADER_PARAMETER_RDG_TEXTURE(Texture2D, BloomTexture)
 	SHADER_PARAMETER_SAMPLER(SamplerState, BloomSampler)
+	SHADER_PARAMETER_RDG_TEXTURE(Texture2D, StreakTexture)
+	SHADER_PARAMETER_SAMPLER(SamplerState, StreakSampler)
+	SHADER_PARAMETER(float, StreakIntensity)
+	SHADER_PARAMETER_RDG_TEXTURE(Texture2D, GlareTexture)
+	SHADER_PARAMETER_SAMPLER(SamplerState, GlareSampler)
+	SHADER_PARAMETER(float, GlareIntensity)
 	SHADER_PARAMETER_RDG_TEXTURE(Texture2D, DebugTexture)
 	SHADER_PARAMETER_SAMPLER(SamplerState, DebugSampler)
 	SHADER_PARAMETER(int32, DebugStage)
@@ -101,7 +107,54 @@ public:
 };
 
 // ---------------------------------------------------------------------------
+// S3 横向光条级联（TG_Streak.usf）
+BEGIN_SHADER_PARAMETER_STRUCT(FTGStreakParameters, )
+	SHADER_PARAMETER_STRUCT(FScreenPassTextureViewportParameters, Input)
+	SHADER_PARAMETER_STRUCT(FScreenPassTextureViewportParameters, Output)
+	SHADER_PARAMETER_RDG_TEXTURE(Texture2D, InputTexture)
+	SHADER_PARAMETER_SAMPLER(SamplerState, InputSampler)
+	SHADER_PARAMETER(float, ThresholdCut)
+	SHADER_PARAMETER(FVector4f, Tint)
+	SHADER_PARAMETER(float, Spacing)
+	SHADER_PARAMETER(float, Attenuation)
+	SHADER_PARAMETER(uint32, Stage)
+	RENDER_TARGET_BINDING_SLOTS()
+END_SHADER_PARAMETER_STRUCT()
+
+class FTGStreakPS : public FGlobalShader
+{
+public:
+	using FParameters = FTGStreakParameters;
+	DECLARE_GLOBAL_SHADER(FTGStreakPS);
+	SHADER_USE_PARAMETER_STRUCT(FTGStreakPS, FGlobalShader);
+};
+
+// ---------------------------------------------------------------------------
+// S5 星芒（TG_Glare.usf）
+BEGIN_SHADER_PARAMETER_STRUCT(FTGGlareParameters, )
+	SHADER_PARAMETER_STRUCT(FScreenPassTextureViewportParameters, Input)
+	SHADER_PARAMETER_STRUCT(FScreenPassTextureViewportParameters, Output)
+	SHADER_PARAMETER_RDG_TEXTURE(Texture2D, InputTexture)
+	SHADER_PARAMETER_SAMPLER(SamplerState, InputSampler)
+	SHADER_PARAMETER(float, ThresholdCut)
+	SHADER_PARAMETER(float, Radius)
+	SHADER_PARAMETER(uint32, Directions)
+	SHADER_PARAMETER(uint32, Taps)
+	RENDER_TARGET_BINDING_SLOTS()
+END_SHADER_PARAMETER_STRUCT()
+
+class FTGGlarePS : public FGlobalShader
+{
+public:
+	using FParameters = FTGGlareParameters;
+	DECLARE_GLOBAL_SHADER(FTGGlarePS);
+	SHADER_USE_PARAMETER_STRUCT(FTGGlarePS, FGlobalShader);
+};
+
+// ---------------------------------------------------------------------------
 IMPLEMENT_GLOBAL_SHADER(FTGBrightPassPS, "/Plugin/TrueGlow/Private/TG_BrightPass.usf", "MainPS", SF_Pixel);
 IMPLEMENT_GLOBAL_SHADER(FTGBloomDownsamplePS, "/Plugin/TrueGlow/Private/TG_BloomDownsample.usf", "MainPS", SF_Pixel);
 IMPLEMENT_GLOBAL_SHADER(FTGBloomUpsamplePS, "/Plugin/TrueGlow/Private/TG_BloomUpsample.usf", "MainPS", SF_Pixel);
+IMPLEMENT_GLOBAL_SHADER(FTGStreakPS, "/Plugin/TrueGlow/Private/TG_Streak.usf", "MainPS", SF_Pixel);
+IMPLEMENT_GLOBAL_SHADER(FTGGlarePS, "/Plugin/TrueGlow/Private/TG_Glare.usf", "MainPS", SF_Pixel);
 IMPLEMENT_GLOBAL_SHADER(FTGCompositePS, "/Plugin/TrueGlow/Private/TG_Composite.usf", "MainPS", SF_Pixel);

@@ -20,6 +20,14 @@ float4 SceneUVScaleBias;
 Texture2D BloomTexture;
 SamplerState BloomSampler;
 
+Texture2D StreakTexture;
+SamplerState StreakSampler;
+float StreakIntensity;
+
+Texture2D GlareTexture;
+SamplerState GlareSampler;
+float GlareIntensity;
+
 Texture2D DebugTexture;   // tg.Debug.Stage 对应的中间纹理（无调试时绑 BlackDummy）
 SamplerState DebugSampler;
 int DebugStage;
@@ -33,7 +41,7 @@ void MainPS(float4 SvPosition : SV_POSITION, out float4 OutColor : SV_Target0)
 	const float2 TexUV = SvPosition.xy * Output_ExtentInverse;
 	const float2 UV = (TexUV - Output_UVViewportMin) / max(Output_UVViewportSize, float2(0.0001, 0.0001));
 
-	if (DebugStage == 1 || DebugStage == 2)
+	if (DebugStage >= 1 && DebugStage <= 5)
 	{
 		float3 D = Texture2DSampleLevel(DebugTexture, DebugSampler, clamp(UV, 0.0.xx, 1.0.xx), 0).rgb;
 		D = TGSanitize(D);
@@ -51,5 +59,11 @@ void MainPS(float4 SvPosition : SV_POSITION, out float4 OutColor : SV_Target0)
 	Bloom = TGSanitize(Bloom) * BloomIntensity;
 	Bloom = lerp(TGLuma(Bloom).xxx, Bloom, GlowSaturation);
 
-	OutColor = float4(Scene + Bloom, 1.0);
+	float3 Streak = Texture2DSampleLevel(StreakTexture, StreakSampler, clamp(UV, 0.0.xx, 1.0.xx), 0).rgb;
+	Streak = TGSanitize(Streak) * StreakIntensity;
+
+	float3 Glare = Texture2DSampleLevel(GlareTexture, GlareSampler, clamp(UV, 0.0.xx, 1.0.xx), 0).rgb;
+	Glare = TGSanitize(Glare) * GlareIntensity;
+
+	OutColor = float4(Scene + Bloom + Streak + Glare, 1.0);
 }

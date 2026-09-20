@@ -60,4 +60,41 @@ public:
 
 	UPROPERTY(EditAnywhere, Config, Category = "泛光 Bloom", meta = (DisplayName = "辉光饱和度 GlowSaturation", ToolTip = "合成时对辉光层统一饱和度；1=原样，<1 收敛、>1 更艳", ClampMin = "0", ClampMax = "4"))
 	float GlowSaturation = 1.05f;
+
+	// ---------------- 横向光条 Streak ----------------
+
+	UPROPERTY(EditAnywhere, Config, Category = "横向光条 Streak", meta = (DisplayName = "启用横向光条 StreakEnabled"))
+	bool bStreakEnabled = true;
+
+	UPROPERTY(EditAnywhere, Config, Category = "横向光条 Streak", meta = (DisplayName = "光条强度 StreakIntensity", ClampMin = "0", ClampMax = "20"))
+	float StreakIntensity = 0.4f;
+
+	UPROPERTY(EditAnywhere, Config, Category = "横向光条 Streak", meta = (DisplayName = "光条颜色 StreakTint", ToolTip = "白色 = 保留源色；默认微蓝——鸣潮夜景观感"))
+	FLinearColor StreakTint = FLinearColor(0.55f, 0.75f, 1.0f, 1.0f);
+
+	UPROPERTY(EditAnywhere, Config, Category = "横向光条 Streak", meta = (DisplayName = "光条长度 StreakLength", ToolTip = "像素（按 1080 高度标定，随视口缩放）", ClampMin = "4", ClampMax = "4096"))
+	float StreakLength = 420.0f;
+
+	UPROPERTY(EditAnywhere, Config, Category = "横向光条 Streak", meta = (DisplayName = "光条粗细 StreakThickness", ToolTip = "垂直方向粗细（像素@1080）；越细越接近变形镜头光条", ClampMin = "0.25", ClampMax = "64"))
+	float StreakThickness = 2.0f;
+
+	UPROPERTY(EditAnywhere, Config, Category = "横向光条 Streak", meta = (DisplayName = "阈值倍率 StreakThresholdMul", ToolTip = "光条阈值 = 泛光阈值 × 此倍率；只抓最亮的灯", ClampMin = "1", ClampMax = "20"))
+	float StreakThresholdMul = 2.5f;
+
+	// ---------------- 星芒 Glare ----------------
+
+	UPROPERTY(EditAnywhere, Config, Category = "星芒 Glare", meta = (DisplayName = "启用星芒 GlareEnabled"))
+	bool bGlareEnabled = true;
+
+	UPROPERTY(EditAnywhere, Config, Category = "星芒 Glare", meta = (DisplayName = "星芒强度 GlareIntensity", ClampMin = "0", ClampMax = "20"))
+	float GlareIntensity = 0.3f;
+
+	UPROPERTY(EditAnywhere, Config, Category = "星芒 Glare", meta = (DisplayName = "方向数 GlareDirections", ToolTip = "4=斜十字（默认），6=六芒…", ClampMin = "2", ClampMax = "12", ClampType = "int"))
+	int32 GlareDirections = 4;
+
+	UPROPERTY(EditAnywhere, Config, Category = "星芒 Glare", meta = (DisplayName = "星芒半径 GlareRadius", ToolTip = "像素@1080", ClampMin = "4", ClampMax = "1024"))
+	float GlareRadius = 48.0f;
+
+	UPROPERTY(EditAnywhere, Config, Category = "星芒 Glare", meta = (DisplayName = "阈值倍率 GlareThresholdMul", ToolTip = "星芒阈值 = 泛光阈值 × 此倍率；只抓最亮核", ClampMin = "1", ClampMax = "20"))
+	float GlareThresholdMul = 4.0f;
 };
