@@ -1,4 +1,6 @@
-﻿using UnrealBuildTool;
+// Copyright pengxiwei. All Rights Reserved.
+
+using UnrealBuildTool;
 
 public class TrueGlowShaders : ModuleRules
 {
@@ -16,8 +18,7 @@ public class TrueGlowShaders : ModuleRules
 			"Projects",
 		});
 
-		// UE5.7: ScreenPass.h 与 PostProcess/PostProcessMaterialInputs.h 均在 Renderer/Public，
-		// 不再需要 4.26 源码版时代的 Renderer/Private include hack。
+		// UE5.7/5.8: ScreenPass.h 与 PostProcess/PostProcessMaterialInputs.h 均在 Renderer/Public。
 		PrivateDependencyModuleNames.AddRange(new string[]
 		{
 			"Renderer",

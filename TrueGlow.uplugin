@@ -1,9 +1,9 @@
 {
 	"FileVersion": 3,
-	"Version": 8,
-	"VersionName": "0.8.0",
-	"FriendlyName": "TrueGlow 物理辉光",
-	"Description": "HDR physically-inspired post-process glow: pyramid bloom + anamorphic streaks + lens glare, injected before tonemap via SceneViewExtension (UE 5.7, no engine modification).",
+	"Version": 20,
+	"VersionName": "2.0.0",
+	"FriendlyName": "TrueGlow v2",
+	"Description": "WuWa-grade glow: bloom pyramid / anamorphic streak / light-driven flare / glare, injected before tonemap (UE 5.7/5.8, no engine modification). P0: zero-crash.",
 	"Category": "Rendering",
 	"CreatedBy": "pengxiwei",
 	"CreatedByURL": "",

@@ -1,4 +1,4 @@
-﻿// Copyright pengxiwei. All Rights Reserved.
+// Copyright pengxiwei. All Rights Reserved.
 
 #pragma once
 
@@ -6,18 +6,15 @@
 #include "TrueGlowTypes.h"
 
 /**
- * TrueGlowShaders（PostConfigInit、无 UCLASS）与 TrueGlow（Default、含 UTrueGlowSettings）
- * 之间的参数桥：TrueGlow 模块启动时注册 provider，渲染线程扩展每帧取快照。
- * 设置 provider 之前使用 FTrueGlowParams 默认值。
+ * 参数桥：TrueGlow(runtime, Default 相位) 注册 Provider，
+ * TrueGlowShaders(PostConfigInit 相位) 的视图扩展每帧取快照。
+ * 延迟绑定避免了模块加载顺序依赖（v1 验证过的模式）。
  */
-class TRUEGLOWSHADERS_API FTrueGlowShaderBridge
+class FTrueGlowShaderBridge
 {
 public:
-	typedef TFunction<FTrueGlowParams()> FParamsProvider;
+	using FParamsProvider = TFunction<FTrueGlowParams()>;
 
-	/** 游戏线程调用（TrueGlow 模块 StartupModule）；传空函数重置为默认值。 */
 	static void SetParamsProvider(FParamsProvider InProvider);
-
-	/** 扩展在游戏线程 BeginRenderViewFamily 里调用。 */
 	static FTrueGlowParams GetParamsSnapshot();
 };

@@ -1,4 +1,6 @@
-﻿using UnrealBuildTool;
+// Copyright pengxiwei. All Rights Reserved.
+
+using UnrealBuildTool;
 
 public class TrueGlowEditor : ModuleRules
 {
@@ -20,6 +22,7 @@ public class TrueGlowEditor : ModuleRules
 			"Slate",
 			"SlateCore",
 			"InputCore",
+			"UnrealEd",
 			"PropertyEditor",
 		});
 	}
