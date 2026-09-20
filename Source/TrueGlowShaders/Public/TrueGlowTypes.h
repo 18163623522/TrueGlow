@@ -62,4 +62,35 @@ struct FTrueGlowParams
 
 	// ---- 光源快照（≤16，LightCollector 产出）----
 	TArray<FTrueGlowLight> Lights;
+
+	// ---- 高级：bokeh 形状核 ----
+	int32 BloomShapeKind = 0;        // 0=圆盘 1=六边形 2=十字（-1=关）
+	float BloomShapeMix = 0.0f;
+	float BloomShapeRadius = 8.0f;
+
+	// ---- 高级：电影质感 ----
+	float LensDirtIntensity = 0.0f;
+	float FilmSoftIntensity = 0.0f;
+	float FilmSoftRadius = 3.0f;
+	float DualTintStrength = 0.0f;
+	FLinearColor WarmCoreColor = FLinearColor(1.0f, 0.95f, 0.85f, 1.0f);
+	FLinearColor CoolFringeColor = FLinearColor(0.8f, 0.9f, 1.15f, 1.0f);
+	float ChromaticDispersion = 0.0f;
+
+	// ---- 高级：GodRays ----
+	bool bGodRays = false;
+	float GodRaysIntensity = 1.0f;
+	float GodRaysLength = 0.9f;
+	float GodRaysDecay = 0.965f;
+	float GodRaysDensity = 1.0f;
+	bool bGodRaysUseOverride = false;
+	FVector2D GodRaysLightPos = FVector2D(0.5f, 0.35f);
+
+	// ---- 高级：速度线 ----
+	bool bSpeedLines = false;
+	float SpeedLinesIntensity = 0.6f;
+	float SpeedLinesAngle = -20.0f;
+	int32 SpeedLinesCount = 5;
+	float SpeedLinesSpacing = 14.0f;
+	float SpeedLinesLength = 520.0f;
 };

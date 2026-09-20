@@ -32,6 +32,24 @@ Texture2D FlareTexture;
 SamplerState FlareSampler;
 float FlareIntensity;
 
+Texture2D GodRaysTexture;
+SamplerState GodRaysSampler;
+float GodRaysIntensity;
+
+Texture2D SpeedLinesTexture;
+SamplerState SpeedLinesSampler;
+float SpeedLinesIntensity;
+
+// ---- 电影质感（高级）----
+Texture2D FilmSoftTexture;    // 金字塔粗级纹理（电影柔光源）
+SamplerState FilmSoftSampler;
+float LensDirtIntensity;
+float FilmSoftIntensity;
+float DualTintStrength;
+float4 WarmCoreColor;
+float4 CoolFringeColor;
+float BloomDispersion;
+
 Texture2D DebugTexture;   // tg.Debug.Stage 对应的中间纹理（无调试时绑 BlackDummy）
 SamplerState DebugSampler;
 int DebugStage;
@@ -57,20 +75,49 @@ void MainPS(float4 SvPosition : SV_POSITION, out float4 OutColor : SV_Target0)
 		UV * SceneUVScaleBias.xy + SceneUVScaleBias.zw,
 		Scene_UVViewportBilinearMin, Scene_UVViewportBilinearMax);
 
-	float3 Scene = Texture2DSampleLevel(SceneTexture, SceneSampler, SceneUV, 0).rgb;
-	float3 Bloom = Texture2DSampleLevel(BloomTexture, BloomSampler, clamp(UV, 0.0.xx, 1.0.xx), 0).rgb;
+	const float2 SafeUV = clamp(UV, 0.0.xx, 1.0.xx);
 
-	Bloom = TGSanitize(Bloom) * BloomIntensity;
+	float3 Scene = Texture2DSampleLevel(SceneTexture, SceneSampler, SceneUV, 0).rgb;
+	float3 Bloom = Texture2DSampleLevel(BloomTexture, BloomSampler, SafeUV, 0).rgb;
+	Bloom = TGSanitize(Bloom);
+
+	// 径向色散：辉光层三通道径向偏移（不碰场景色）
+	if (BloomDispersion > 0.001)
+	{
+		const float2 DirC = (UV - 0.5) * BloomDispersion * 0.01;
+		Bloom = float3(
+			Texture2DSampleLevel(BloomTexture, BloomSampler, clamp(UV + DirC, 0.0.xx, 1.0.xx), 0).r,
+			Bloom.r,
+			Texture2DSampleLevel(BloomTexture, BloomSampler, clamp(UV - DirC, 0.0.xx, 1.0.xx), 0).b);
+	}
+
+	Bloom = Bloom * BloomIntensity;
 	Bloom = lerp(TGLuma(Bloom).xxx, Bloom, GlowSaturation);
 
-	float3 Streak = Texture2DSampleLevel(StreakTexture, StreakSampler, clamp(UV, 0.0.xx, 1.0.xx), 0).rgb;
-	Streak = TGSanitize(Streak) * StreakIntensity;
+	float3 Streak = TGSanitize(Texture2DSampleLevel(StreakTexture, StreakSampler, SafeUV, 0).rgb) * StreakIntensity;
+	float3 Glare = TGSanitize(Texture2DSampleLevel(GlareTexture, GlareSampler, SafeUV, 0).rgb) * GlareIntensity;
+	float3 Flare = TGSanitize(Texture2DSampleLevel(FlareTexture, FlareSampler, SafeUV, 0).rgb) * FlareIntensity;
 
-	float3 Glare = Texture2DSampleLevel(GlareTexture, GlareSampler, clamp(UV, 0.0.xx, 1.0.xx), 0).rgb;
-	Glare = TGSanitize(Glare) * GlareIntensity;
+	// ---- 电影质感作用域：泛光 + 光条 ----
+	float3 Glow = Bloom + Streak;
 
-	float3 Flare = Texture2DSampleLevel(FlareTexture, FlareSampler, clamp(UV, 0.0.xx, 1.0.xx), 0).rgb;
-	Flare = TGSanitize(Flare) * FlareIntensity;
+	if (LensDirtIntensity > 0.001)
+	{
+		Glow *= (1.0 + (TGProceduralDirt(UV) - 0.3) * LensDirtIntensity);
+	}
 
-	OutColor = float4(Scene + Bloom + Streak + Glare + Flare, 1.0);
+	if (DualTintStrength > 0.001)
+	{
+		const float L = saturate(TGLuma(Glow) * 0.5);
+		const float3 TintCol = lerp(CoolFringeColor.rgb, WarmCoreColor.rgb, L);
+		Glow = lerp(Glow, Glow * TintCol, DualTintStrength);
+	}
+
+	// 电影柔光：金字塔粗级宽晕低频层
+	float3 FilmSoft = TGSanitize(Texture2DSampleLevel(FilmSoftTexture, FilmSoftSampler, SafeUV, 0).rgb) * FilmSoftIntensity;
+
+	float3 GodRays = Texture2DSampleLevel(GodRaysTexture, GodRaysSampler, SafeUV, 0).rgb * GodRaysIntensity;
+	float3 SpeedLines = TGSanitize(Texture2DSampleLevel(SpeedLinesTexture, SpeedLinesSampler, SafeUV, 0).rgb) * SpeedLinesIntensity;
+
+	OutColor = float4(Scene + Glow + Glare + Flare + FilmSoft + GodRays + SpeedLines, 1.0);
 }

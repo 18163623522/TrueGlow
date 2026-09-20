@@ -7,6 +7,15 @@
 #include "TrueGlowSettings.generated.h"
 
 UENUM()
+enum class ETrueGlowShape : uint8
+{
+	Gaussian UMETA(DisplayName = "高斯（关）"),
+	Disc     UMETA(DisplayName = "圆盘 Disc"),
+	Hexagon  UMETA(DisplayName = "六边形 Hexagon"),
+	Cross    UMETA(DisplayName = "十字 Cross"),
+};
+
+UENUM()
 enum class ETrueGlowPreset : uint8
 {
 	Custom UMETA(DisplayName = "Custom 自定义"),
@@ -145,4 +154,75 @@ public:
 
 	UPROPERTY(EditAnywhere, Config, Category = "镜头光斑 Flare", meta = (DisplayName = "光环半径 HaloRadius", ClampMin = "0.02", ClampMax = "0.6"))
 	float HaloRadius = 0.12f;
+
+	// ---------------- 高级|bokeh 形状核 ----------------
+
+	UPROPERTY(EditAnywhere, Config, Category = "高级 Advanced|形状核 Bokeh", meta = (DisplayName = "形状类型 ShapeKind", ToolTip = "圆盘/六边形/十字 bokeh 光圈形状核"))
+	ETrueGlowShape BloomShapeKind = ETrueGlowShape::Gaussian;
+
+	UPROPERTY(EditAnywhere, Config, Category = "高级 Advanced|形状核 Bokeh", meta = (DisplayName = "形状混合 ShapeMix", ToolTip = "0 = 纯金字塔，1 = 全形状核", ClampMin = "0", ClampMax = "1"))
+	float BloomShapeMix = 0.0f;
+
+	UPROPERTY(EditAnywhere, Config, Category = "高级 Advanced|形状核 Bokeh", meta = (DisplayName = "形状半径 ShapeRadius", ToolTip = "texel/级；bokeh 圈由粗级主导", ClampMin = "1", ClampMax = "16"))
+	float BloomShapeRadius = 8.0f;
+
+	// ---------------- 高级|电影质感 ----------------
+
+	UPROPERTY(EditAnywhere, Config, Category = "高级 Advanced|电影质感 Cinematic", meta = (DisplayName = "脏镜头强度 LensDirt", ToolTip = "程序化镜头污渍调制 泛光+光条；0=关", ClampMin = "0", ClampMax = "10"))
+	float LensDirtIntensity = 0.0f;
+
+	UPROPERTY(EditAnywhere, Config, Category = "高级 Advanced|电影质感 Cinematic", meta = (DisplayName = "电影柔光强度 FilmSoft", ToolTip = "金字塔粗级低频宽晕；0=关", ClampMin = "0", ClampMax = "8"))
+	float FilmSoftIntensity = 0.0f;
+
+	UPROPERTY(EditAnywhere, Config, Category = "高级 Advanced|电影质感 Cinematic", meta = (DisplayName = "柔光半径 FilmSoftRadius", ToolTip = "越大取越粗的金字塔级（越宽越柔）", ClampMin = "0.5", ClampMax = "20"))
+	float FilmSoftRadius = 3.0f;
+
+	UPROPERTY(EditAnywhere, Config, Category = "高级 Advanced|电影质感 Cinematic", meta = (DisplayName = "双色温渐染 DualTint", ToolTip = "亮芯偏暖、外晕偏冷；0=关", ClampMin = "0", ClampMax = "2"))
+	float DualTintStrength = 0.0f;
+
+	UPROPERTY(EditAnywhere, Config, Category = "高级 Advanced|电影质感 Cinematic", meta = (DisplayName = "镜头色散 ChromaticDispersion", ToolTip = "辉光径向红蓝分离彩虹边；0=关", ClampMin = "0", ClampMax = "4"))
+	float ChromaticDispersion = 0.0f;
+
+	UPROPERTY(EditAnywhere, Config, Category = "高级 Advanced|电影质感 Cinematic", meta = (DisplayName = "暖芯色 WarmCoreColor"))
+	FLinearColor WarmCoreColor = FLinearColor(1.0f, 0.95f, 0.85f, 1.0f);
+
+	UPROPERTY(EditAnywhere, Config, Category = "高级 Advanced|电影质感 Cinematic", meta = (DisplayName = "冷晕色 CoolFringeColor"))
+	FLinearColor CoolFringeColor = FLinearColor(0.8f, 0.9f, 1.15f, 1.0f);
+
+	// ---------------- 高级|GodRays ----------------
+
+	UPROPERTY(EditAnywhere, Config, Category = "高级 Advanced|光束 GodRays", meta = (DisplayName = "启用光束 GodRays", ToolTip = "径向体积光束；光源=最亮灯或蓝图覆盖"))
+	bool bGodRays = false;
+
+	UPROPERTY(EditAnywhere, Config, Category = "高级 Advanced|光束 GodRays", meta = (DisplayName = "光束强度 GodRaysIntensity", EditCondition = "bGodRays", ClampMin = "0", ClampMax = "20"))
+	float GodRaysIntensity = 1.0f;
+
+	UPROPERTY(EditAnywhere, Config, Category = "高级 Advanced|光束 GodRays", meta = (DisplayName = "光束长度 GodRaysLength", EditCondition = "bGodRays", ClampMin = "0.05", ClampMax = "1"))
+	float GodRaysLength = 0.9f;
+
+	UPROPERTY(EditAnywhere, Config, Category = "高级 Advanced|光束 GodRays", meta = (DisplayName = "光束衰减 GodRaysDecay", EditCondition = "bGodRays", ClampMin = "0.8", ClampMax = "0.999"))
+	float GodRaysDecay = 0.965f;
+
+	UPROPERTY(EditAnywhere, Config, Category = "高级 Advanced|光束 GodRays", meta = (DisplayName = "光束密度 GodRaysDensity", EditCondition = "bGodRays", ClampMin = "0.3", ClampMax = "3"))
+	float GodRaysDensity = 1.0f;
+
+	// ---------------- 高级|速度线 ----------------
+
+	UPROPERTY(EditAnywhere, Config, Category = "高级 Advanced|速度线 SpeedLines", meta = (DisplayName = "启用速度线 SpeedLines"))
+	bool bSpeedLines = false;
+
+	UPROPERTY(EditAnywhere, Config, Category = "高级 Advanced|速度线 SpeedLines", meta = (DisplayName = "速度线强度 SpeedLinesIntensity", EditCondition = "bSpeedLines", ClampMin = "0", ClampMax = "20"))
+	float SpeedLinesIntensity = 0.6f;
+
+	UPROPERTY(EditAnywhere, Config, Category = "高级 Advanced|速度线 SpeedLines", meta = (DisplayName = "速度线角度 SpeedLinesAngle", ToolTip = "度：0=水平，负=右上倾", EditCondition = "bSpeedLines", ClampMin = "-90", ClampMax = "90"))
+	float SpeedLinesAngle = -20.0f;
+
+	UPROPERTY(EditAnywhere, Config, Category = "高级 Advanced|速度线 SpeedLines", meta = (DisplayName = "速度线根数 SpeedLinesCount", ToolTip = "奇数为佳", EditCondition = "bSpeedLines", ClampMin = "1", ClampMax = "16", ClampType = "int"))
+	int32 SpeedLinesCount = 5;
+
+	UPROPERTY(EditAnywhere, Config, Category = "高级 Advanced|速度线 SpeedLines", meta = (DisplayName = "速度线间距 SpeedLinesSpacing", ToolTip = "像素@1080", EditCondition = "bSpeedLines", ClampMin = "2", ClampMax = "64"))
+	float SpeedLinesSpacing = 14.0f;
+
+	UPROPERTY(EditAnywhere, Config, Category = "高级 Advanced|速度线 SpeedLines", meta = (DisplayName = "速度线长度 SpeedLinesLength", ToolTip = "中心线长，像素@1080", EditCondition = "bSpeedLines", ClampMin = "16", ClampMax = "2000"))
+	float SpeedLinesLength = 520.0f;
 };

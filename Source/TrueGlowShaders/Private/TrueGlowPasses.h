@@ -119,6 +119,20 @@ BEGIN_SHADER_PARAMETER_STRUCT(FTGCompositeParameters, )
 	SHADER_PARAMETER_RDG_TEXTURE(Texture2D, FlareTexture)
 	SHADER_PARAMETER_SAMPLER(SamplerState, FlareSampler)
 	SHADER_PARAMETER(float, FlareIntensity)
+	SHADER_PARAMETER_RDG_TEXTURE(Texture2D, GodRaysTexture)
+	SHADER_PARAMETER_SAMPLER(SamplerState, GodRaysSampler)
+	SHADER_PARAMETER(float, GodRaysIntensity)
+	SHADER_PARAMETER_RDG_TEXTURE(Texture2D, SpeedLinesTexture)
+	SHADER_PARAMETER_SAMPLER(SamplerState, SpeedLinesSampler)
+	SHADER_PARAMETER(float, SpeedLinesIntensity)
+	SHADER_PARAMETER_RDG_TEXTURE(Texture2D, FilmSoftTexture)
+	SHADER_PARAMETER_SAMPLER(SamplerState, FilmSoftSampler)
+	SHADER_PARAMETER(float, LensDirtIntensity)
+	SHADER_PARAMETER(float, FilmSoftIntensity)
+	SHADER_PARAMETER(float, DualTintStrength)
+	SHADER_PARAMETER(FVector4f, WarmCoreColor)
+	SHADER_PARAMETER(FVector4f, CoolFringeColor)
+	SHADER_PARAMETER(float, BloomDispersion)
 	SHADER_PARAMETER_RDG_TEXTURE(Texture2D, DebugTexture)
 	SHADER_PARAMETER_SAMPLER(SamplerState, DebugSampler)
 	SHADER_PARAMETER(int32, DebugStage)
@@ -181,10 +195,87 @@ public:
 };
 
 // ---------------------------------------------------------------------------
+// 高级：bokeh 形状整形（TG_BokehShape.usf）
+BEGIN_SHADER_PARAMETER_STRUCT(FTGBokehShapeParameters, )
+	SHADER_PARAMETER_STRUCT(FScreenPassTextureViewportParameters, Input)
+	SHADER_PARAMETER_STRUCT(FScreenPassTextureViewportParameters, Output)
+	SHADER_PARAMETER_RDG_TEXTURE(Texture2D, InputTexture)
+	SHADER_PARAMETER_SAMPLER(SamplerState, InputSampler)
+	SHADER_PARAMETER(uint32, Radius)
+	SHADER_PARAMETER(uint32, Shape)
+	SHADER_PARAMETER(float, Mix)
+	RENDER_TARGET_BINDING_SLOTS()
+END_SHADER_PARAMETER_STRUCT()
+
+class FTGBokehShapePS : public FGlobalShader
+{
+public:
+	using FParameters = FTGBokehShapeParameters;
+	DECLARE_GLOBAL_SHADER(FTGBokehShapePS);
+	SHADER_USE_PARAMETER_STRUCT(FTGBokehShapePS, FGlobalShader);
+};
+
+// ---------------------------------------------------------------------------
+// 高级：GodRays（TG_GodRays.usf）
+BEGIN_SHADER_PARAMETER_STRUCT(FTGGodRaysParameters, )
+	SHADER_PARAMETER_STRUCT(FScreenPassTextureViewportParameters, Input)
+	SHADER_PARAMETER_STRUCT(FScreenPassTextureViewportParameters, Output)
+	SHADER_PARAMETER_RDG_TEXTURE(Texture2D, InputTexture)
+	SHADER_PARAMETER_SAMPLER(SamplerState, InputSampler)
+	SHADER_PARAMETER(FVector2f, LightPos)
+	SHADER_PARAMETER(float, RayLength)
+	SHADER_PARAMETER(float, Decay)
+	SHADER_PARAMETER(float, Density)
+	RENDER_TARGET_BINDING_SLOTS()
+END_SHADER_PARAMETER_STRUCT()
+
+class FTGGodRaysPS : public FGlobalShader
+{
+public:
+	using FParameters = FTGGodRaysParameters;
+	DECLARE_GLOBAL_SHADER(FTGGodRaysPS);
+	SHADER_USE_PARAMETER_STRUCT(FTGGodRaysPS, FGlobalShader);
+};
+
+// ---------------------------------------------------------------------------
+// 高级：速度线（TG_SpeedLines.usf，v1 算法：4 级联纹理采样）
+BEGIN_SHADER_PARAMETER_STRUCT(FTGSpeedLinesParameters, )
+	SHADER_PARAMETER_STRUCT(FScreenPassTextureViewportParameters, Input)
+	SHADER_PARAMETER_STRUCT(FScreenPassTextureViewportParameters, Output)
+	SHADER_PARAMETER_RDG_TEXTURE(Texture2D, StreakMip0)
+	SHADER_PARAMETER_SAMPLER(SamplerState, StreakMip0Sampler)
+	SHADER_PARAMETER_RDG_TEXTURE(Texture2D, StreakMip1)
+	SHADER_PARAMETER_SAMPLER(SamplerState, StreakMip1Sampler)
+	SHADER_PARAMETER_RDG_TEXTURE(Texture2D, StreakMip2)
+	SHADER_PARAMETER_SAMPLER(SamplerState, StreakMip2Sampler)
+	SHADER_PARAMETER_RDG_TEXTURE(Texture2D, StreakMip3)
+	SHADER_PARAMETER_SAMPLER(SamplerState, StreakMip3Sampler)
+	SHADER_PARAMETER(FVector2f, DirPixel)
+	SHADER_PARAMETER(float, D0)
+	SHADER_PARAMETER(float, MaxDist)
+	SHADER_PARAMETER(uint32, Taps)
+	SHADER_PARAMETER(int32, HalfCount)
+	SHADER_PARAMETER(float, SpacingTexels)
+	SHADER_PARAMETER(float, Sigma)
+	RENDER_TARGET_BINDING_SLOTS()
+END_SHADER_PARAMETER_STRUCT()
+
+class FTGSpeedLinesPS : public FGlobalShader
+{
+public:
+	using FParameters = FTGSpeedLinesParameters;
+	DECLARE_GLOBAL_SHADER(FTGSpeedLinesPS);
+	SHADER_USE_PARAMETER_STRUCT(FTGSpeedLinesPS, FGlobalShader);
+};
+
+// ---------------------------------------------------------------------------
 IMPLEMENT_GLOBAL_SHADER(FTGBrightPassPS, "/Plugin/TrueGlow/Private/TG_BrightPass.usf", "MainPS", SF_Pixel);
 IMPLEMENT_GLOBAL_SHADER(FTGBloomDownsamplePS, "/Plugin/TrueGlow/Private/TG_BloomDownsample.usf", "MainPS", SF_Pixel);
 IMPLEMENT_GLOBAL_SHADER(FTGBloomUpsamplePS, "/Plugin/TrueGlow/Private/TG_BloomUpsample.usf", "MainPS", SF_Pixel);
 IMPLEMENT_GLOBAL_SHADER(FTGStreakPS, "/Plugin/TrueGlow/Private/TG_Streak.usf", "MainPS", SF_Pixel);
 IMPLEMENT_GLOBAL_SHADER(FTGGlarePS, "/Plugin/TrueGlow/Private/TG_Glare.usf", "MainPS", SF_Pixel);
 IMPLEMENT_GLOBAL_SHADER(FTGFlarePS, "/Plugin/TrueGlow/Private/TG_Flare.usf", "MainPS", SF_Pixel);
+IMPLEMENT_GLOBAL_SHADER(FTGBokehShapePS, "/Plugin/TrueGlow/Private/TG_BokehShape.usf", "MainPS", SF_Pixel);
+IMPLEMENT_GLOBAL_SHADER(FTGGodRaysPS, "/Plugin/TrueGlow/Private/TG_GodRays.usf", "MainPS", SF_Pixel);
+IMPLEMENT_GLOBAL_SHADER(FTGSpeedLinesPS, "/Plugin/TrueGlow/Private/TG_SpeedLines.usf", "MainPS", SF_Pixel);
 IMPLEMENT_GLOBAL_SHADER(FTGCompositePS, "/Plugin/TrueGlow/Private/TG_Composite.usf", "MainPS", SF_Pixel);

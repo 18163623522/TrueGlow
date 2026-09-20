@@ -5,6 +5,7 @@
 #include "TrueGlowLightCollector.h"
 #include "TrueGlowPerfGovernor.h"
 #include "TrueGlowPresets.h"
+#include "TrueGlowBlueprintLibrary.h"
 
 #include "HAL/IConsoleManager.h"
 #include "Misc/ConfigCacheIni.h"
@@ -54,6 +55,33 @@ FTrueGlowParams UTrueGlowSettings::BuildParams() const
 	P.bStreakEnabled = P.bStreakEnabled && Tier.bStreak;
 	P.bGlareEnabled = P.bGlareEnabled && Tier.bGlare;
 	P.bFlareEnabled = P.bFlareEnabled && Tier.bFlare;
+	P.BloomShapeKind = (BloomShapeKind == ETrueGlowShape::Gaussian) ? -1 : int32(BloomShapeKind) - 1;
+	P.BloomShapeMix = BloomShapeMix;
+	P.BloomShapeRadius = BloomShapeRadius;
+	P.LensDirtIntensity = LensDirtIntensity;
+	P.FilmSoftIntensity = FilmSoftIntensity;
+	P.FilmSoftRadius = FilmSoftRadius;
+	P.DualTintStrength = DualTintStrength;
+	P.WarmCoreColor = WarmCoreColor;
+	P.CoolFringeColor = CoolFringeColor;
+	P.ChromaticDispersion = ChromaticDispersion;
+	P.bGodRays = bGodRays;
+	P.GodRaysIntensity = GodRaysIntensity;
+	P.GodRaysLength = GodRaysLength;
+	P.GodRaysDecay = GodRaysDecay;
+	P.GodRaysDensity = GodRaysDensity;
+	FVector2D BPOverride;
+	if (UTrueGlowBlueprintLibrary::GetGodRaysLightPosOverride(BPOverride))
+	{
+		P.bGodRaysUseOverride = true;
+		P.GodRaysLightPos = BPOverride;
+	}
+	P.bSpeedLines = bSpeedLines;
+	P.SpeedLinesIntensity = SpeedLinesIntensity;
+	P.SpeedLinesAngle = SpeedLinesAngle;
+	P.SpeedLinesCount = SpeedLinesCount;
+	P.SpeedLinesSpacing = SpeedLinesSpacing;
+	P.SpeedLinesLength = SpeedLinesLength;
 	return P;
 }
 

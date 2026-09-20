@@ -85,3 +85,38 @@ float3 TGApplyTint(float3 Src, float3 Tint)
 	const float Luma = TGLuma(Src);
 	return lerp(Src, Tint * Luma, TintStrength);
 }
+
+// ---------------------------------------------------------------------------
+// 程序化镜头污渍（脏镜头光晕用，v1 迁移）
+float TGHash21(float2 P)
+{
+	return frac(sin(dot(P, float2(127.1, 311.7))) * 43758.5453);
+}
+
+float TGVNoise(float2 P)
+{
+	float2 I = floor(P);
+	float2 F = frac(P);
+	F = F * F * (3.0 - 2.0 * F);
+	float A = TGHash21(I);
+	float B = TGHash21(I + float2(1, 0));
+	float C = TGHash21(I + float2(0, 1));
+	float D = TGHash21(I + float2(1, 1));
+	return lerp(lerp(A, B, F.x), lerp(C, D, F.x), F.y);
+}
+
+// 横向拉伸的两层噪声 + 中心干净边缘脏（镜头污渍分布特征）
+float TGProceduralDirt(float2 UV)
+{
+	float2 SM = float2(UV.x * 0.35, UV.y * 0.9);
+	float N = TGVNoise(SM * 7.0) * 0.65 + TGVNoise(SM * 23.0 + 37.0) * 0.35;
+	N = pow(saturate(N * 1.5 - 0.38), 2.0);
+	float Vig = smoothstep(0.32, 0.95, length(UV - 0.5));
+	return saturate(N * lerp(0.3, 1.0, Vig));
+}
+
+// 交错梯度噪声（GodRays 抖动去条带）
+float TGInterleavedGradientNoise(float2 P)
+{
+	return frac(52.9829189 * frac(dot(P, float2(0.06711056, 0.00583715))));
+}

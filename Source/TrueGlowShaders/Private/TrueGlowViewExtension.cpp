@@ -159,7 +159,8 @@ FScreenPassTexture FTrueGlowViewExtension::AfterMotionBlur_RenderThread(
 	}
 
 	// 逐段判断：所有段全关 = 直通零开销
-	if (!P.bBloomEnabled && !P.bStreakEnabled && !P.bGlareEnabled && !P.bFlareEnabled)
+	if (!P.bBloomEnabled && !P.bStreakEnabled && !P.bGlareEnabled && !P.bFlareEnabled &&
+		!P.bGodRays && !P.bSpeedLines && P.FilmSoftIntensity <= 0.001f)
 	{
 		return SceneColor;
 	}
@@ -220,6 +221,7 @@ FScreenPassTexture FTrueGlowViewExtension::AfterMotionBlur_RenderThread(
 	// ------------------------------------------------------------------
 	// S2 泛光金字塔：COD13 降 × N 级 + 紧半径 tent 升（无每级高斯——"糊"的根治）
 	FRDGTextureRef BloomResult = BlackDummy;
+	FRDGTextureRef FilmSoftTexture = BlackDummy;
 	if (P.bBloomEnabled)
 	{
 		RDG_GPU_STAT_SCOPE(GraphBuilder, TrueGlowBloom);
@@ -256,6 +258,38 @@ FScreenPassTexture FTrueGlowViewExtension::AfterMotionBlur_RenderThread(
 			LevelExtents.Add(Extent);
 		}
 
+		// 高级：bokeh 形状整形（作用于足够粗的层；级由细到粗排列，<16px 的层跳过）
+		if (P.BloomShapeKind >= 0 && P.BloomShapeMix > 0.001f)
+		{
+			const uint32 ShapeRadius = static_cast<uint32>(FMath::Clamp(FMath::RoundToInt(P.BloomShapeRadius), 1, 16));
+			for (int32 i = 0; i < EffectiveLevels; ++i)
+			{
+				if (LevelExtents[i].X < 16 || LevelExtents[i].Y < 16)
+				{
+					break;
+				}
+				FRDGTextureRef Target = CreateTGTexture(GraphBuilder, LevelExtents[i], *FString::Printf(TEXT("TG.Shape.L%d"), i));
+
+				FTGBokehShapePS::FParameters* ShPrm = GraphBuilder.AllocParameters<FTGBokehShapePS::FParameters>();
+				ShPrm->Input = GetExactViewportParams(LevelExtents[i]);
+				ShPrm->Output = GetExactViewportParams(LevelExtents[i]);
+				ShPrm->InputTexture = LevelTextures[i];
+				ShPrm->InputSampler = BilinearClampSampler;
+				ShPrm->Radius = ShapeRadius;
+				ShPrm->Shape = FMath::Clamp(P.BloomShapeKind, 0, 2);
+				ShPrm->Mix = P.BloomShapeMix;
+				ShPrm->RenderTargets[0] = FRenderTargetBinding(Target, ERenderTargetLoadAction::ENoAction);
+
+				TShaderMapRef<FTGBokehShapePS> ShShader(ShaderMap);
+				FPixelShaderUtils::AddFullscreenPass(
+					GraphBuilder, ShaderMap,
+					RDG_EVENT_NAME("TG.Shape.L%d %dx%d", i, LevelExtents[i].X, LevelExtents[i].Y),
+					ShShader, ShPrm, FIntRect(FIntPoint::ZeroValue, LevelExtents[i]));
+
+				LevelTextures[i] = Target;
+			}
+		}
+
 		// 升采样合并（coarse → fine），粗级贡献按 InnerTint→OuterTint 渐层染色
 		FRDGTextureRef Current = LevelTextures[EffectiveLevels - 1];
 		for (int32 i = EffectiveLevels - 2; i >= 0; --i)
@@ -287,6 +321,13 @@ FScreenPassTexture FTrueGlowViewExtension::AfterMotionBlur_RenderThread(
 			Current = Target;
 		}
 		BloomResult = Current;
+
+		// 电影柔光源：按半径取对应粗级的层
+		if (P.FilmSoftIntensity > 0.001f)
+		{
+			const int32 SoftLevel = FMath::Clamp(FMath::RoundToInt(P.FilmSoftRadius / 4.0f), 1, EffectiveLevels - 1);
+			FilmSoftTexture = LevelTextures[SoftLevel];
+		}
 	}
 
 	// ------------------------------------------------------------------
@@ -294,7 +335,9 @@ FScreenPassTexture FTrueGlowViewExtension::AfterMotionBlur_RenderThread(
 	FRDGTextureRef StreakResult = BlackDummy;
 	FRDGTextureRef GlareResult = BlackDummy;
 	FRDGTextureRef FlareResult = BlackDummy;
-	const bool bNeedQuarter = P.bStreakEnabled || P.bGlareEnabled || P.bFlareEnabled;
+	FRDGTextureRef GodRaysResult = BlackDummy;
+	FRDGTextureRef SpeedLinesResult = BlackDummy;
+	const bool bNeedQuarter = P.bStreakEnabled || P.bGlareEnabled || P.bFlareEnabled || P.bGodRays || P.bSpeedLines;
 	if (bNeedQuarter)
 	{
 		RDG_GPU_STAT_SCOPE(GraphBuilder, TrueGlowStreak);
@@ -318,7 +361,9 @@ FScreenPassTexture FTrueGlowViewExtension::AfterMotionBlur_RenderThread(
 		// 像素标定：参数按 1080 高度标定，随视口缩放；quarter 再 /4
 		const float Scale1080 = float(FullSize.Y) / 1080.0f;
 
-		if (P.bStreakEnabled)
+		FRDGTextureRef StreakStageTex[4] = { BlackDummy, BlackDummy, BlackDummy, BlackDummy };
+
+		if (P.bStreakEnabled || P.bSpeedLines)
 		{
 			const float LengthQuarterPx = FMath::Max(8.0f, P.StreakLength * Scale1080 * 0.25f);
 			const float BaseSpacing = LengthQuarterPx / 32.0f;                    // 4 级 × 4 tap 间距翻倍 → 总达 = 32×base
@@ -330,6 +375,7 @@ FScreenPassTexture FTrueGlowViewExtension::AfterMotionBlur_RenderThread(
 			for (uint32 Stage = 0; Stage < StreakStageCount; ++Stage)
 			{
 				FRDGTextureRef Target = CreateTGTexture(GraphBuilder, QuarterSize, *FString::Printf(TEXT("TG.Streak.S%u"), Stage));
+				StreakStageTex[Stage] = Target;
 
 				FTGStreakPS::FParameters* SPrm = GraphBuilder.AllocParameters<FTGStreakPS::FParameters>();
 				SPrm->Input = GetExactViewportParams(QuarterSize);
@@ -352,6 +398,11 @@ FScreenPassTexture FTrueGlowViewExtension::AfterMotionBlur_RenderThread(
 				StreakIn = Target;
 			}
 			StreakResult = StreakIn;
+			// 级数不足 4 时用最深级补齐（速度线接口定长）
+			for (uint32 Fill = StreakStageCount; Fill < 4; ++Fill)
+			{
+				StreakStageTex[Fill] = StreakStageTex[StreakStageCount - 1];
+			}
 		}
 
 		if (P.bGlareEnabled)
@@ -438,6 +489,80 @@ FScreenPassTexture FTrueGlowViewExtension::AfterMotionBlur_RenderThread(
 
 			FlareResult = Target;
 		}
+
+		// ---- 高级：GodRays（径向体积光束；光源 = 蓝图覆盖 或 最亮灯投影）----
+		if (P.bGodRays && P.GodRaysIntensity > 0.001f)
+		{
+			FVector2f LightUV(P.GodRaysLightPos);
+			if (!P.bGodRaysUseOverride && P.Lights.Num() > 0)
+			{
+				const FTrueGlowLight& L = P.Lights[0];
+				const FVector WorldPos = L.bDirectional ? View.ViewLocation - L.Dir * 100000.0 : L.WorldPos;
+				const FPlane Clip = View.ViewMatrices.GetViewProjectionMatrix().TransformFVector4(FVector4(WorldPos, 1.0f));
+				if (Clip.W > 0.0)
+				{
+					LightUV = FVector2f(Clip.X / Clip.W * 0.5f + 0.5f, 0.5f - Clip.Y / Clip.W * 0.5f);
+				}
+			}
+
+			FRDGTextureRef Target = CreateTGTexture(GraphBuilder, QuarterSize, TEXT("TG.GodRays"));
+
+			FTGGodRaysPS::FParameters* RPrm = GraphBuilder.AllocParameters<FTGGodRaysPS::FParameters>();
+			RPrm->Input = GetExactViewportParams(QuarterSize);
+			RPrm->Output = GetExactViewportParams(QuarterSize);
+			RPrm->InputTexture = QuarterTex;
+			RPrm->InputSampler = BilinearClampSampler;
+			RPrm->LightPos = LightUV;
+			RPrm->RayLength = P.GodRaysLength;
+			RPrm->Decay = P.GodRaysDecay;
+			RPrm->Density = P.GodRaysDensity;
+			RPrm->RenderTargets[0] = FRenderTargetBinding(Target, ERenderTargetLoadAction::ENoAction);
+
+			TShaderMapRef<FTGGodRaysPS> RShader(ShaderMap);
+			FPixelShaderUtils::AddFullscreenPass(
+				GraphBuilder, ShaderMap,
+				RDG_EVENT_NAME("TG.GodRays %dx%d", QuarterSize.X, QuarterSize.Y),
+				RShader, RPrm, FIntRect(FIntPoint::ZeroValue, QuarterSize));
+
+			GodRaysResult = Target;
+		}
+
+		// ---- 高级：速度线（v1 算法，光条级联纹理驱动）----
+		if (P.bSpeedLines && P.SpeedLinesIntensity > 0.001f)
+		{
+			const float Rad = FMath::DegreesToRadians(P.SpeedLinesAngle);
+			const float Sigma = FMath::Max(0.5f, 1.5f * Scale1080 * 0.25f);
+
+			FRDGTextureRef Target = CreateTGTexture(GraphBuilder, QuarterSize, TEXT("TG.SpeedLines"));
+
+			FTGSpeedLinesPS::FParameters* LPrm = GraphBuilder.AllocParameters<FTGSpeedLinesPS::FParameters>();
+			LPrm->Input = GetExactViewportParams(QuarterSize);
+			LPrm->Output = GetExactViewportParams(QuarterSize);
+			LPrm->StreakMip0 = StreakStageTex[0];
+			LPrm->StreakMip0Sampler = BilinearClampSampler;
+			LPrm->StreakMip1 = StreakStageTex[1];
+			LPrm->StreakMip1Sampler = BilinearClampSampler;
+			LPrm->StreakMip2 = StreakStageTex[2];
+			LPrm->StreakMip2Sampler = BilinearClampSampler;
+			LPrm->StreakMip3 = StreakStageTex[3];
+			LPrm->StreakMip3Sampler = BilinearClampSampler;
+			LPrm->DirPixel = FVector2f(FMath::Cos(Rad), FMath::Sin(Rad));
+			LPrm->D0 = 2.0f;
+			LPrm->MaxDist = FMath::Max(16.0f, P.SpeedLinesLength * Scale1080 * 0.25f);
+			LPrm->Taps = 24;
+			LPrm->HalfCount = FMath::Clamp((P.SpeedLinesCount - 1) / 2, 0, 8);
+			LPrm->SpacingTexels = FMath::Max(2.0f, P.SpeedLinesSpacing * Scale1080 * 0.25f);
+			LPrm->Sigma = Sigma;
+			LPrm->RenderTargets[0] = FRenderTargetBinding(Target, ERenderTargetLoadAction::ENoAction);
+
+			TShaderMapRef<FTGSpeedLinesPS> LShader(ShaderMap);
+			FPixelShaderUtils::AddFullscreenPass(
+				GraphBuilder, ShaderMap,
+				RDG_EVENT_NAME("TG.SpeedLines %dx%d", QuarterSize.X, QuarterSize.Y),
+				LShader, LPrm, FIntRect(FIntPoint::ZeroValue, QuarterSize));
+
+			SpeedLinesResult = Target;
+		}
 	}
 
 	// ------------------------------------------------------------------
@@ -479,6 +604,20 @@ FScreenPassTexture FTrueGlowViewExtension::AfterMotionBlur_RenderThread(
 		CPrm->FlareTexture = (EffectiveDebugStage == 4) ? BlackDummy : FlareResult;
 		CPrm->FlareSampler = BilinearClampSampler;
 		CPrm->FlareIntensity = P.bFlareEnabled ? FMath::Max(0.0f, P.FlareIntensity) : 0.0f;
+		CPrm->GodRaysTexture = GodRaysResult;
+		CPrm->GodRaysSampler = BilinearClampSampler;
+		CPrm->GodRaysIntensity = P.bGodRays ? FMath::Max(0.0f, P.GodRaysIntensity) : 0.0f;
+		CPrm->SpeedLinesTexture = SpeedLinesResult;
+		CPrm->SpeedLinesSampler = BilinearClampSampler;
+		CPrm->SpeedLinesIntensity = P.bSpeedLines ? FMath::Max(0.0f, P.SpeedLinesIntensity) : 0.0f;
+		CPrm->FilmSoftTexture = FilmSoftTexture;
+		CPrm->FilmSoftSampler = BilinearClampSampler;
+		CPrm->LensDirtIntensity = P.LensDirtIntensity;
+		CPrm->FilmSoftIntensity = P.bBloomEnabled ? FMath::Max(0.0f, P.FilmSoftIntensity) : 0.0f;
+		CPrm->DualTintStrength = P.DualTintStrength;
+		CPrm->WarmCoreColor = ToTint4(P.WarmCoreColor);
+		CPrm->CoolFringeColor = ToTint4(P.CoolFringeColor);
+		CPrm->BloomDispersion = P.ChromaticDispersion;
 		CPrm->DebugTexture = DebugTexture;
 		CPrm->DebugSampler = BilinearClampSampler;
 		CPrm->DebugStage = EffectiveDebugStage;
