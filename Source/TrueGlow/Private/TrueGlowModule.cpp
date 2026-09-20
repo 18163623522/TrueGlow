@@ -2,7 +2,9 @@
 
 #include "TrueGlowSettings.h"
 #include "TrueGlowShaderBridge.h"
+#include "TrueGlowLightCollector.h"
 
+#include "Containers/Ticker.h"
 #include "Modules/ModuleManager.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogTrueGlowMain, Log, All);
@@ -22,13 +24,29 @@ public:
 			return UTrueGlowSettings::Get()->BuildParams();
 		});
 
+		TickerHandle = FTSTicker::GetCoreTicker().AddTicker(
+			TEXT("TrueGlowLightCollector"), 0.0f,
+			[](float DeltaTime)
+			{
+				FTrueGlowLightCollector::Tick(DeltaTime);
+				return true;
+			});
+
 		UE_LOG(LogTrueGlowMain, Log, TEXT("TrueGlow v2 main module up; settings provider registered."));
 	}
 
 	virtual void ShutdownModule() override
 	{
+		if (TickerHandle.IsValid())
+		{
+			FTSTicker::GetCoreTicker().RemoveTicker(TickerHandle);
+			TickerHandle.Reset();
+		}
 		FTrueGlowShaderBridge::SetParamsProvider(FTrueGlowShaderBridge::FParamsProvider());
 	}
+
+private:
+	FTSTicker::FDelegateHandle TickerHandle;
 };
 
 IMPLEMENT_MODULE(FTrueGlowModule, TrueGlow)

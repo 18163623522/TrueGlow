@@ -40,6 +40,11 @@ TAutoConsoleVariable<int32> GCVarTGBloomLevels(
 	TEXT(">= 1 overrides BloomLevels from settings (1..6)."),
 	ECVF_Default);
 
+TAutoConsoleVariable<float> GCVarTGFlareIntensity(
+	TEXT("tg.Flare.Intensity"), -1.0f,
+	TEXT(">= 0 overrides FlareIntensity from settings."),
+	ECVF_Default);
+
 namespace TrueGlowCVars
 {
 	bool IsEnabled() { return GCVarTGEnable.GetValueOnGameThread() != 0; }
@@ -49,6 +54,7 @@ namespace TrueGlowCVars
 	float BloomIntensityOverride() { return GCVarTGBloomIntensity.GetValueOnGameThread(); }
 	float BloomThresholdOverride() { return GCVarTGBloomThreshold.GetValueOnGameThread(); }
 	int32 BloomLevelsOverride() { return GCVarTGBloomLevels.GetValueOnGameThread(); }
+	float FlareIntensityOverride() { return GCVarTGFlareIntensity.GetValueOnGameThread(); }
 }
 
 // ---------------------------------------------------------------------------

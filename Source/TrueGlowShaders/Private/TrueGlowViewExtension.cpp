@@ -159,7 +159,7 @@ FScreenPassTexture FTrueGlowViewExtension::AfterMotionBlur_RenderThread(
 	}
 
 	// 逐段判断：所有段全关 = 直通零开销
-	if (!P.bBloomEnabled && !P.bStreakEnabled && !P.bGlareEnabled)
+	if (!P.bBloomEnabled && !P.bStreakEnabled && !P.bGlareEnabled && !P.bFlareEnabled)
 	{
 		return SceneColor;
 	}
@@ -293,7 +293,8 @@ FScreenPassTexture FTrueGlowViewExtension::AfterMotionBlur_RenderThread(
 	// S3 横向光条 + S5 星芒（共用 1/4 分辨率基底）
 	FRDGTextureRef StreakResult = BlackDummy;
 	FRDGTextureRef GlareResult = BlackDummy;
-	const bool bNeedQuarter = P.bStreakEnabled || P.bGlareEnabled;
+	FRDGTextureRef FlareResult = BlackDummy;
+	const bool bNeedQuarter = P.bStreakEnabled || P.bGlareEnabled || P.bFlareEnabled;
 	if (bNeedQuarter)
 	{
 		RDG_GPU_STAT_SCOPE(GraphBuilder, TrueGlowStreak);
@@ -378,6 +379,64 @@ FScreenPassTexture FTrueGlowViewExtension::AfterMotionBlur_RenderThread(
 
 			GlareResult = Target;
 		}
+
+		// ---- S4 镜头光斑：光源投影 + 遮挡调制 ----
+		if (P.bFlareEnabled && P.Lights.Num() > 0)
+		{
+			// 光源世界位置 → 屏幕UV（本视图）
+			TArray<FVector4f, TInlineAllocator<16>> LightScreen;
+			for (const FTrueGlowLight& L : P.Lights)
+			{
+				const FVector WorldPos = L.bDirectional
+					? View.ViewLocation - L.Dir * 100000.0
+					: L.WorldPos;
+				const FPlane Clip = View.ViewMatrices.GetViewProjectionMatrix().TransformFVector4(FVector4(WorldPos, 1.0f));
+				if (Clip.W <= 0.0)
+				{
+					LightScreen.Add(FVector4f(0, 0, 0, 0));   // 相机后方 → 离屏
+					continue;
+				}
+				const float NdcX = Clip.X / Clip.W;
+				const float NdcY = Clip.Y / Clip.W;
+				FVector2f UVs(NdcX * 0.5f + 0.5f, 0.5f - NdcY * 0.5f);
+				LightScreen.Add(FVector4f(
+					UVs.X, UVs.Y,
+					FMath::Clamp(L.Intensity / 20000.0f, 0.05f, 1.0f),
+					1.0f));
+			}
+			while (LightScreen.Num() < 16)
+			{
+				LightScreen.Add(FVector4f(0, 0, 0, 0));
+			}
+
+			FRDGTextureRef Target = CreateTGTexture(GraphBuilder, QuarterSize, TEXT("TG.Flare"));
+
+			FTGFlarePS::FParameters* FPrm = GraphBuilder.AllocParameters<FTGFlarePS::FParameters>();
+			FPrm->Input = GetExactViewportParams(QuarterSize);
+			FPrm->Output = GetExactViewportParams(QuarterSize);
+			FPrm->OcclusionTexture = QuarterTex;
+			FPrm->OcclusionSampler = BilinearClampSampler;
+			for (int32 li = 0; li < 16; ++li)
+			{
+				FPrm->LightScreen[li] = LightScreen[li];
+			}
+			FPrm->LightCount = FMath::Min(P.Lights.Num(), 16);
+			FPrm->GhostIntensity = FMath::Max(0.0f, P.FlareIntensity);
+			FPrm->GhostSpacing = P.GhostSpacing;
+			FPrm->GhostDispersal = P.GhostDispersal;
+			FPrm->GhostCount = FMath::Clamp(P.GhostCount, 1, 8);
+			FPrm->HaloIntensity = P.HaloIntensity;
+			FPrm->HaloRadius = P.HaloRadius;
+			FPrm->RenderTargets[0] = FRenderTargetBinding(Target, ERenderTargetLoadAction::ENoAction);
+
+			TShaderMapRef<FTGFlarePS> FShader(ShaderMap);
+			FPixelShaderUtils::AddFullscreenPass(
+				GraphBuilder, ShaderMap,
+				RDG_EVENT_NAME("TG.Flare %dx%d", QuarterSize.X, QuarterSize.Y),
+				FShader, FPrm, FIntRect(FIntPoint::ZeroValue, QuarterSize));
+
+			FlareResult = Target;
+		}
 	}
 
 	// ------------------------------------------------------------------
@@ -397,6 +456,7 @@ FScreenPassTexture FTrueGlowViewExtension::AfterMotionBlur_RenderThread(
 		if (DebugStage == 1) { DebugTexture = BrightTex; EffectiveDebugStage = 1; }
 		else if (DebugStage == 2) { DebugTexture = BloomResult; EffectiveDebugStage = 2; }
 		else if (DebugStage == 3) { DebugTexture = StreakResult; EffectiveDebugStage = 3; }
+		else if (DebugStage == 4) { DebugTexture = FlareResult; EffectiveDebugStage = 4; }
 		else if (DebugStage == 5) { DebugTexture = GlareResult; EffectiveDebugStage = 5; }
 
 		FTGCompositePS::FParameters* CPrm = GraphBuilder.AllocParameters<FTGCompositePS::FParameters>();
@@ -415,6 +475,9 @@ FScreenPassTexture FTrueGlowViewExtension::AfterMotionBlur_RenderThread(
 		CPrm->GlareTexture = (EffectiveDebugStage == 5) ? BlackDummy : GlareResult;
 		CPrm->GlareSampler = BilinearClampSampler;
 		CPrm->GlareIntensity = P.bGlareEnabled ? FMath::Max(0.0f, P.GlareIntensity) : 0.0f;
+		CPrm->FlareTexture = (EffectiveDebugStage == 4) ? BlackDummy : FlareResult;
+		CPrm->FlareSampler = BilinearClampSampler;
+		CPrm->FlareIntensity = P.bFlareEnabled ? FMath::Max(0.0f, P.FlareIntensity) : 0.0f;
 		CPrm->DebugTexture = DebugTexture;
 		CPrm->DebugSampler = BilinearClampSampler;
 		CPrm->DebugStage = EffectiveDebugStage;

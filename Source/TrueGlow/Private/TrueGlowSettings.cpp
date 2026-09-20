@@ -2,6 +2,7 @@
 
 #include "TrueGlowSettings.h"
 #include "TrueGlowCVars.h"
+#include "TrueGlowLightCollector.h"
 
 #include "HAL/IConsoleManager.h"
 #include "Misc/ConfigCacheIni.h"
@@ -35,6 +36,14 @@ FTrueGlowParams UTrueGlowSettings::BuildParams() const
 	P.GlareDirections = GlareDirections;
 	P.GlareRadius = GlareRadius;
 	P.GlareThresholdMul = GlareThresholdMul;
+	P.bFlareEnabled = bFlareEnabled;
+	P.FlareIntensity = FlareIntensity;
+	P.GhostCount = GhostCount;
+	P.GhostSpacing = GhostSpacing;
+	P.GhostDispersal = GhostDispersal;
+	P.HaloIntensity = HaloIntensity;
+	P.HaloRadius = HaloRadius;
+	P.Lights = FTrueGlowLightCollector::Get().GetCollectedLights();
 	return P;
 }
 

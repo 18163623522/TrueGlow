@@ -97,4 +97,27 @@ public:
 
 	UPROPERTY(EditAnywhere, Config, Category = "星芒 Glare", meta = (DisplayName = "阈值倍率 GlareThresholdMul", ToolTip = "星芒阈值 = 泛光阈值 × 此倍率；只抓最亮核", ClampMin = "1", ClampMax = "20"))
 	float GlareThresholdMul = 4.0f;
+
+	// ---------------- 镜头光斑 Flare ----------------
+
+	UPROPERTY(EditAnywhere, Config, Category = "镜头光斑 Flare", meta = (DisplayName = "启用光斑 FlareEnabled", ToolTip = "真实光源位置驱动：幻影沿 灯→屏幕中心 光轴分布，被遮挡的灯不出光斑"))
+	bool bFlareEnabled = false;
+
+	UPROPERTY(EditAnywhere, Config, Category = "镜头光斑 Flare", meta = (DisplayName = "光斑强度 FlareIntensity", ClampMin = "0", ClampMax = "8"))
+	float FlareIntensity = 0.6f;
+
+	UPROPERTY(EditAnywhere, Config, Category = "镜头光斑 Flare", meta = (DisplayName = "幻影数量 GhostCount", ClampMin = "1", ClampMax = "8", ClampType = "int"))
+	int32 GhostCount = 4;
+
+	UPROPERTY(EditAnywhere, Config, Category = "镜头光斑 Flare", meta = (DisplayName = "幻影间距 GhostSpacing", ToolTip = "相邻幻影沿光轴的间距（0.1-1.5 屏幕比例）", ClampMin = "0.1", ClampMax = "1.5"))
+	float GhostSpacing = 0.45f;
+
+	UPROPERTY(EditAnywhere, Config, Category = "镜头光斑 Flare", meta = (DisplayName = "幻影色散 GhostDispersal", ClampMin = "0", ClampMax = "4"))
+	float GhostDispersal = 0.8f;
+
+	UPROPERTY(EditAnywhere, Config, Category = "镜头光斑 Flare", meta = (DisplayName = "光环强度 HaloIntensity", ClampMin = "0", ClampMax = "8"))
+	float HaloIntensity = 0.3f;
+
+	UPROPERTY(EditAnywhere, Config, Category = "镜头光斑 Flare", meta = (DisplayName = "光环半径 HaloRadius", ClampMin = "0.02", ClampMax = "0.6"))
+	float HaloRadius = 0.12f;
 };

@@ -23,4 +23,5 @@ namespace TrueGlowCVars
 	TRUEGLOWSHADERS_API float BloomIntensityOverride();
 	TRUEGLOWSHADERS_API float BloomThresholdOverride();
 	TRUEGLOWSHADERS_API int32 BloomLevelsOverride();
+	TRUEGLOWSHADERS_API float FlareIntensityOverride();
 }

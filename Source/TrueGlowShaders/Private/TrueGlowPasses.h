@@ -75,6 +75,32 @@ public:
 };
 
 // ---------------------------------------------------------------------------
+// S4 镜头光斑（TG_Flare.usf）
+BEGIN_SHADER_PARAMETER_STRUCT(FTGFlareParameters, )
+	SHADER_PARAMETER_STRUCT(FScreenPassTextureViewportParameters, Input)
+	SHADER_PARAMETER_STRUCT(FScreenPassTextureViewportParameters, Output)
+	SHADER_PARAMETER_RDG_TEXTURE(Texture2D, OcclusionTexture)
+	SHADER_PARAMETER_SAMPLER(SamplerState, OcclusionSampler)
+	SHADER_PARAMETER_ARRAY(FVector4f, LightScreen, [16])
+	SHADER_PARAMETER(int32, LightCount)
+	SHADER_PARAMETER(float, GhostIntensity)
+	SHADER_PARAMETER(float, GhostSpacing)
+	SHADER_PARAMETER(float, GhostDispersal)
+	SHADER_PARAMETER(uint32, GhostCount)
+	SHADER_PARAMETER(float, HaloIntensity)
+	SHADER_PARAMETER(float, HaloRadius)
+	RENDER_TARGET_BINDING_SLOTS()
+END_SHADER_PARAMETER_STRUCT()
+
+class FTGFlarePS : public FGlobalShader
+{
+public:
+	using FParameters = FTGFlareParameters;
+	DECLARE_GLOBAL_SHADER(FTGFlarePS);
+	SHADER_USE_PARAMETER_STRUCT(FTGFlarePS, FGlobalShader);
+};
+
+// ---------------------------------------------------------------------------
 // S6 合成（TG_Composite.usf）
 BEGIN_SHADER_PARAMETER_STRUCT(FTGCompositeParameters, )
 	SHADER_PARAMETER_STRUCT(FScreenPassTextureViewportParameters, Scene)
@@ -90,6 +116,9 @@ BEGIN_SHADER_PARAMETER_STRUCT(FTGCompositeParameters, )
 	SHADER_PARAMETER_RDG_TEXTURE(Texture2D, GlareTexture)
 	SHADER_PARAMETER_SAMPLER(SamplerState, GlareSampler)
 	SHADER_PARAMETER(float, GlareIntensity)
+	SHADER_PARAMETER_RDG_TEXTURE(Texture2D, FlareTexture)
+	SHADER_PARAMETER_SAMPLER(SamplerState, FlareSampler)
+	SHADER_PARAMETER(float, FlareIntensity)
 	SHADER_PARAMETER_RDG_TEXTURE(Texture2D, DebugTexture)
 	SHADER_PARAMETER_SAMPLER(SamplerState, DebugSampler)
 	SHADER_PARAMETER(int32, DebugStage)
@@ -157,4 +186,5 @@ IMPLEMENT_GLOBAL_SHADER(FTGBloomDownsamplePS, "/Plugin/TrueGlow/Private/TG_Bloom
 IMPLEMENT_GLOBAL_SHADER(FTGBloomUpsamplePS, "/Plugin/TrueGlow/Private/TG_BloomUpsample.usf", "MainPS", SF_Pixel);
 IMPLEMENT_GLOBAL_SHADER(FTGStreakPS, "/Plugin/TrueGlow/Private/TG_Streak.usf", "MainPS", SF_Pixel);
 IMPLEMENT_GLOBAL_SHADER(FTGGlarePS, "/Plugin/TrueGlow/Private/TG_Glare.usf", "MainPS", SF_Pixel);
+IMPLEMENT_GLOBAL_SHADER(FTGFlarePS, "/Plugin/TrueGlow/Private/TG_Flare.usf", "MainPS", SF_Pixel);
 IMPLEMENT_GLOBAL_SHADER(FTGCompositePS, "/Plugin/TrueGlow/Private/TG_Composite.usf", "MainPS", SF_Pixel);

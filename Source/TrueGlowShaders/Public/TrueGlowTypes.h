@@ -4,6 +4,15 @@
 
 #include "CoreMinimal.h"
 
+/** 单个可驱动光斑的场景光源（游戏线程收集，随参数快照送渲染线程）。 */
+struct FTrueGlowLight
+{
+	FVector WorldPos = FVector::ZeroVector;
+	float Intensity = 0.0f;
+	bool bDirectional = false;
+	FVector Dir = FVector(0, 0, -1);
+};
+
 /**
  * TrueGlow v2 渲染参数快照（POD）。
  * 游戏线程由 UTrueGlowSettings::BuildParams() 构建，经 FTrueGlowShaderBridge
@@ -40,4 +49,16 @@ struct FTrueGlowParams
 	int32 GlareDirections = 4;
 	float GlareRadius = 48.0f;         // px @1080
 	float GlareThresholdMul = 4.0f;
+
+	// ---- S4 镜头光斑（光源驱动）----
+	bool bFlareEnabled = false;
+	float FlareIntensity = 0.6f;
+	int32 GhostCount = 4;
+	float GhostSpacing = 0.45f;
+	float GhostDispersal = 0.8f;
+	float HaloIntensity = 0.3f;
+	float HaloRadius = 0.12f;
+
+	// ---- 光源快照（≤16，LightCollector 产出）----
+	TArray<FTrueGlowLight> Lights;
 };
