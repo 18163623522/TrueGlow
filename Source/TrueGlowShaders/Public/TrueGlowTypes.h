@@ -42,6 +42,7 @@ struct FTrueGlowParams
 	float StreakLength = 420.0f;       // px @1080 高度标定
 	float StreakThickness = 2.0f;      // px
 	float StreakThresholdMul = 2.5f;   // 光条阈值 = BloomThreshold × Mul
+	int32 StreakStages = 4;            // 光条级联数（性能档位 2-4）
 
 	// ---- S5 星芒 ----
 	bool bGlareEnabled = true;

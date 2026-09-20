@@ -6,6 +6,16 @@
 #include "TrueGlowTypes.h"
 #include "TrueGlowSettings.generated.h"
 
+UENUM()
+enum class ETrueGlowPreset : uint8
+{
+	Custom UMETA(DisplayName = "Custom 自定义"),
+	WuWa   UMETA(DisplayName = "鸣潮 WuWa（默认推荐）"),
+	Neon   UMETA(DisplayName = "夜景霓虹 Neon"),
+	Combat UMETA(DisplayName = "战斗能量 Combat"),
+	Soft   UMETA(DisplayName = "柔和 Soft"),
+};
+
 /**
  * TrueGlow v2 全局配置。
  * 注意：故意不继承 UDeveloperSettings——插件运行时模块在 Default 相位加载，
@@ -32,8 +42,23 @@ public:
 	UPROPERTY(EditAnywhere, Config, Category = "常规 General", meta = (DisplayName = "总开关 Enable", ToolTip = "总开关（与 tg.Enable CVar 相与）；关闭时零渲染开销直通"))
 	bool bEnabled = true;
 
+	UPROPERTY(EditAnywhere, Config, Category = "常规 General", meta = (DisplayName = "预设 Preset", ToolTip = "选择预设立刻覆盖核心参数并存盘；手动改任何参数自动变回 Custom"))
+	ETrueGlowPreset Preset = ETrueGlowPreset::WuWa;
+
+	UPROPERTY(EditAnywhere, Config, Category = "常规 General", meta = (DisplayName = "接管引擎泛光 TakeOverEngineBloom", ToolTip = "开启时设 r.Bloom.Enable=0（避免双重泛光）；插件禁用/卸载时自动还原"))
+	bool bTakeOverEngineBloom = true;
+
 	UPROPERTY(EditAnywhere, Config, Category = "常规 General", meta = (DisplayName = "作用于场景捕获 AllowSceneCapture", ToolTip = "是否对 SceneCapture 渲染的视图（反射、监控画面等）生效"))
 	bool bAllowSceneCapture = false;
+
+	UPROPERTY(EditAnywhere, Config, Category = "性能 Perf", meta = (DisplayName = "自动档位 AutoTier", ToolTip = "按目标帧率自动降/升档（30帧滚动平均+迟滞）；关闭时用手动档位"))
+	bool bAutoTier = false;
+
+	UPROPERTY(EditAnywhere, Config, Category = "性能 Perf", meta = (DisplayName = "目标帧率 TargetFrameRate", EditCondition = "bAutoTier", ClampMin = "30", ClampMax = "480"))
+	float TargetFrameRate = 120.0f;
+
+	UPROPERTY(EditAnywhere, Config, Category = "性能 Perf", meta = (DisplayName = "手动档位 ManualTier", ToolTip = "0=Minimal 仅泛光 1=Fast +星芒 2=Medium +光条 3=High +光斑 4=Ultra 全开6级", ClampMin = "0", ClampMax = "4", ClampType = "int"))
+	int32 ManualTier = 3;
 
 	// ---------------- 泛光 Bloom ----------------
 

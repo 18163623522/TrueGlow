@@ -326,7 +326,8 @@ FScreenPassTexture FTrueGlowViewExtension::AfterMotionBlur_RenderThread(
 			const float StreakCut = FMath::Max(0.0f, (P.StreakThresholdMul - 1.0f) * P.BloomThreshold);
 
 			FRDGTextureRef StreakIn = QuarterTex;
-			for (uint32 Stage = 0; Stage < 4; ++Stage)
+			const uint32 StreakStageCount = FMath::Clamp(P.StreakStages, 2, 4);
+			for (uint32 Stage = 0; Stage < StreakStageCount; ++Stage)
 			{
 				FRDGTextureRef Target = CreateTGTexture(GraphBuilder, QuarterSize, *FString::Printf(TEXT("TG.Streak.S%u"), Stage));
 

@@ -3,6 +3,8 @@
 #include "TrueGlowSettings.h"
 #include "TrueGlowCVars.h"
 #include "TrueGlowLightCollector.h"
+#include "TrueGlowPerfGovernor.h"
+#include "TrueGlowPresets.h"
 
 #include "HAL/IConsoleManager.h"
 #include "Misc/ConfigCacheIni.h"
@@ -44,6 +46,14 @@ FTrueGlowParams UTrueGlowSettings::BuildParams() const
 	P.HaloIntensity = HaloIntensity;
 	P.HaloRadius = HaloRadius;
 	P.Lights = FTrueGlowLightCollector::Get().GetCollectedLights();
+
+	// 性能管家：档位决定层级上限与各段实际生效（CVar tg.Tier>=0 优先于面板）
+	const FTGTierConfig Tier = FTrueGlowPerfGovernor::GetTierConfig(FTrueGlowPerfGovernor::GetCurrentTier());
+	P.BloomLevels = FMath::Min(P.BloomLevels, Tier.Levels);
+	P.StreakStages = Tier.StreakStages;
+	P.bStreakEnabled = P.bStreakEnabled && Tier.bStreak;
+	P.bGlareEnabled = P.bGlareEnabled && Tier.bGlare;
+	P.bFlareEnabled = P.bFlareEnabled && Tier.bFlare;
 	return P;
 }
 
@@ -51,6 +61,21 @@ FTrueGlowParams UTrueGlowSettings::BuildParams() const
 void UTrueGlowSettings::PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent)
 {
 	Super::PostEditChangeProperty(PropertyChangedEvent);
+
+	const FName ChangedName = PropertyChangedEvent.Property ? PropertyChangedEvent.Property->GetFName() : NAME_None;
+	if (ChangedName == GET_MEMBER_NAME_CHECKED(UTrueGlowSettings, Preset))
+	{
+		// 预设切换：应用预设值
+		const UEnum* Enum = StaticEnum<ETrueGlowPreset>();
+		const FString Name = Enum ? Enum->GetNameStringByValue(int64(Preset)) : FString();
+		TrueGlowPresets::ApplyByName(Name, *this);
+	}
+	else
+	{
+		// 手动改任何参数 → 回 Custom（预设标记重置）
+		Preset = ETrueGlowPreset::Custom;
+	}
+
 	if (PropertyChangedEvent.Property)
 	{
 		SaveConfig();
