@@ -4,6 +4,7 @@
 #include "TrueGlowCVars.h"
 #include "TrueGlowViewExtension.h"
 
+#include "Engine/Engine.h"
 #include "HAL/IConsoleManager.h"
 #include "Interfaces/IPluginManager.h"
 #include "Misc/CoreDelegates.h"
