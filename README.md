@@ -128,6 +128,36 @@ Shaders/Private/           # 7 个 .usf + 公共函数库 .ush
 docs/TechnicalDoc.md       # 深度技术文档（注入点证据链/三模块约束/pass 数学/七坑清单）
 ```
 
+## v2.1.0 更新（R4-B2 严格筛源 + R4-B3 GPU 预算优化）
+
+### 1. R4-B2 严格筛源（`SelectedLens` 模式）
+- **双模式架构**：默认保持 `Legacy` 全屏亮部提取不变；切换至 `SelectedLens`（`tg.Source.Mode 1`）后，仅对启用 `bRenderCustomDepth` 且匹配目标 `CustomStencil` 的授权表面提取辉光。
+- **严格过滤规则（`TG_BrightSelected.usf`）**：
+  - `R1 StrictBlockAll4`（默认）：1/2 分辨率输出块内 2×2 共 4 个全分辨率采样必须**全部**通过 Stencil 与设备 Z 相等检查（默认 `DepthBias = 0.0`），仅在整块获准时才点加载 `SceneColor`（杜绝跨轮廓块均值与双线性串色导致的近贴未授权亮板/前景遮挡泄漏）。
+  - `R1b StrictErode3x3`：在 R1 基础上对外围 3×3 允许掩膜（同时校验 Stencil 与深度可见性）做腐蚀。
+  - `B1 StencilOnly`：仅校验 Stencil（适用于所有遮挡物也写入 CustomDepth 的场景）。
+- **严闭零辉光保护**：`SelectedLens` 模式下若 `r.CustomDepth != 3`、CustomDepth 纹理无效或 TAA/TSR 开启时 `r.CustomDepthTemporalAAJitter == 0`（可通过 `tg.Source.RequireJitterMatch 0` 关闭），管线立即严闭并输出零辉光，绝不回退全屏。
+- **诊断与蓝图接口**：
+  - `tg.Debug.Stage 6/7/8`：分别输出 `CombinedGlow`、`SourceMask`（R=块允许 / G=Stencil / B=深度可见）与最近邻放大的 `SelectedBright`。
+  - `tg.Status`：控制台打印当前筛源模式、性能档位与 `r.CustomDepth` 就绪状态。
+  - `UTrueGlowBlueprintLibrary::SetPrimitiveTrueGlowTag(Component, bEnable, StencilId)`：一键为图元打标/取消 `CustomDepth + CustomStencil`。
+
+### 2. R4-B3 GPU 预算优化
+- **4-tap 硬件双线性 Tent 升采样**（`TG_FAST_UPSAMPLE`，`TGTent4`）与 **L2..L5 5-tap Dual-Filter 降采样**（`TG_FAST_DOWNSAMPLE`），由 `bFastPyramid` / `tg.Perf.FastPyramid` 控制（L1 保留 13-tap COD 抗闪烁）。
+- **合成 Pass 编译期特化（`FTGCompositePS`）**：按需编译 `TG_USE_AUX_CHANNELS`、`TG_USE_CINEMATIC_FX`、`TG_USE_DEBUG_VIEW` 排列（纯 Bloom 路径仅 2 次纹理采样），并修复色散绿通道误读。
+- **零额外清除与纹理复用**：以 `GSystemTextures.GetBlackDummy` 替代每帧 `TG.Black` 清除 Pass，复用金字塔 `L1` 作为 `QuarterTex`，并在 `Inputs.OverrideOutput` 有效时直接复用目标。
+- **Stencil 优先波前早退**：`TG_BrightSelected.usf` 在读取 `SceneDepth`/`CustomDepth`/`SceneColor` 前先检查 2×2 Stencil，跳过 95%+ 非目标背景像素。
+
+### 3. 新增 CVar 一览
+- `tg.Source.Mode`（`0`=Legacy, `1`=SelectedLens）、`tg.Source.StencilId`（`1..255`）、`tg.Source.MatchMode`（`0`=ExactId, `1`=Bitmask, `2`=AnyNonZero）
+- `tg.Source.Filter`（`0`=R1, `1`=R1b, `2`=B1）、`tg.Source.DepthBias`（默认 `0.0`）、`tg.Source.RequireJitterMatch`
+- `tg.Perf.FastPyramid`、`tg.Bloom.MidStretchX`、`tg.Status`
+
+### 4. UE 5.7.4 验证摘要
+- `Build.bat`（`TrueGlow_Host57Editor Win64 Development`）：0 错误、0 警告。
+- 真机 GPU 自动化测试（`Automation RunTests TrueGlow`）：**7/7 全部通过**（含 25/25 全局着色器排列编译与 `TrueGlow.Render.GPUPipelineSmoke` 实机渲染冒烟）。
+- `RunUAT.bat BuildPlugin -TargetPlatforms=Win64 -Rocket`：独立插件包编译打包通过。
+
 ## License
 
 MIT

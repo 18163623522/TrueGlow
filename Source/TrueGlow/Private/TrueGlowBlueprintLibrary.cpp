@@ -3,6 +3,7 @@
 #include "TrueGlowBlueprintLibrary.h"
 #include "TrueGlowSettings.h"
 #include "TrueGlowPresets.h"
+#include "Components/PrimitiveComponent.h"
 
 namespace
 {
@@ -26,6 +27,37 @@ bool UTrueGlowBlueprintLibrary::ApplyPreset(FString PresetName)
 		return true;
 	}
 	return false;
+}
+
+void UTrueGlowBlueprintLibrary::SetSourceMode(ETrueGlowSourceMode Mode)
+{
+	UTrueGlowSettings* S = UTrueGlowSettings::Get();
+	S->SourceMode = Mode;
+	S->SaveConfig();
+}
+
+void UTrueGlowBlueprintLibrary::SetSourceStencilId(int32 StencilId)
+{
+	UTrueGlowSettings* S = UTrueGlowSettings::Get();
+	S->SourceStencilId = FMath::Clamp(StencilId, 1, 255);
+	S->SaveConfig();
+}
+
+void UTrueGlowBlueprintLibrary::SetFastPyramid(bool bEnable)
+{
+	UTrueGlowSettings* S = UTrueGlowSettings::Get();
+	S->bFastPyramid = bEnable;
+	S->SaveConfig();
+}
+
+void UTrueGlowBlueprintLibrary::SetPrimitiveTrueGlowTag(UPrimitiveComponent* Component, bool bEnable, int32 StencilId)
+{
+	if (!Component)
+	{
+		return;
+	}
+	Component->SetRenderCustomDepth(bEnable);
+	Component->SetCustomDepthStencilValue(bEnable ? FMath::Clamp(StencilId, 0, 255) : 0);
 }
 
 void UTrueGlowBlueprintLibrary::SetGodRaysLightPos(FVector2D Pos)

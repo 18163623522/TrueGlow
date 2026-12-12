@@ -40,7 +40,7 @@ void STrueGlowPanel::Construct(const FArguments& InArgs)
 	DetailsArgs.bHideSelectionTip = true;
 	DetailsArgs.bShowOptions = false;
 	DetailsArgs.bAllowSearch = true;
-	DetailsArgs.bShowActorLabel = false;
+	DetailsArgs.bShowObjectLabel = false;
 	DetailsArgs.bUpdatesFromSelection = false;
 
 	DetailsView = PropertyModule.CreateDetailView(DetailsArgs);
@@ -66,12 +66,53 @@ void STrueGlowPanel::Construct(const FArguments& InArgs)
 			.HAlign(HAlign_Center)
 			.OnPressed(FSimpleDelegate::CreateLambda([]()
 			{
-				IConsoleManager::Get().FindConsoleVariable(TEXT("tg.Enable"))->Set(0);
+				if (IConsoleVariable* CVar = IConsoleManager::Get().FindConsoleVariable(TEXT("tg.Enable")))
+				{
+					CVar->Set(0);
+				}
 			}))
 			.OnReleased(FSimpleDelegate::CreateLambda([]()
 			{
-				IConsoleManager::Get().FindConsoleVariable(TEXT("tg.Enable"))->Set(1);
+				if (IConsoleVariable* CVar = IConsoleManager::Get().FindConsoleVariable(TEXT("tg.Enable")))
+				{
+					CVar->Set(1);
+				}
 			}))
+		]
+
+		+ SVerticalBox::Slot()
+		.AutoHeight()
+		.Padding(6, 0, 6, 4)
+		[
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot()
+			.FillWidth(1.0f)
+			.VAlign(VAlign_Center)
+			[
+				SAssignNew(SourceStatusTextBlock, STextBlock)
+				.Text(LOCTEXT("SourceInit", "筛源: ..."))
+			]
+			+ SHorizontalBox::Slot()
+			.AutoWidth()
+			.VAlign(VAlign_Center)
+			[
+				SAssignNew(FixCustomDepthButton, SButton)
+				.Text(LOCTEXT("FixCustomDepth", "启用 CustomDepth+Stencil (r.CustomDepth=3)"))
+				.Visibility(EVisibility::Collapsed)
+				.OnClicked_Lambda([this]()
+				{
+					if (IConsoleVariable* CVarCD = IConsoleManager::Get().FindConsoleVariable(TEXT("r.CustomDepth")))
+					{
+						CVarCD->Set(3, ECVF_SetByConsole);
+					}
+					if (IConsoleVariable* CVarJitter = IConsoleManager::Get().FindConsoleVariable(TEXT("r.CustomDepthTemporalAAJitter")))
+					{
+						CVarJitter->Set(1, ECVF_SetByConsole);
+					}
+					RefreshTierStatus();
+					return FReply::Handled();
+				})
+			]
 		]
 
 		+ SVerticalBox::Slot()
@@ -203,6 +244,44 @@ void STrueGlowPanel::RefreshTierStatus()
 		static const TCHAR* Names[] = { TEXT("Minimal"), TEXT("Fast"), TEXT("Medium"), TEXT("High"), TEXT("Ultra") };
 		TierTextBlock->SetText(FText::FromString(
 			FString::Printf(TEXT("档位: %s（%s）"), Names[int32(Tier)], *FTrueGlowPerfGovernor::GetLastReason())));
+	}
+
+	if (SourceStatusTextBlock.IsValid())
+	{
+		const UTrueGlowSettings* S = UTrueGlowSettings::Get();
+		const auto* CVarCD = IConsoleManager::Get().FindConsoleVariable(TEXT("r.CustomDepth"));
+		const auto* CVarJitter = IConsoleManager::Get().FindConsoleVariable(TEXT("r.CustomDepthTemporalAAJitter"));
+		const int32 CD = CVarCD ? CVarCD->GetInt() : 0;
+		const int32 Jitter = CVarJitter ? CVarJitter->GetInt() : 1;
+
+		if (S->SourceMode == ETrueGlowSourceMode::SelectedLens)
+		{
+			const bool bNeedFix = (CD != 3) || (S->bRequireCustomDepthJitterMatch && Jitter == 0);
+			if (bNeedFix)
+			{
+				SourceStatusTextBlock->SetText(FText::FromString(FString::Printf(
+					TEXT("筛源: SelectedLens (Stencil=%d) — 警告: r.CustomDepth=%d, Jitter=%d（已严闭零辉光）"),
+					S->SourceStencilId, CD, Jitter)));
+			}
+			else
+			{
+				SourceStatusTextBlock->SetText(FText::FromString(FString::Printf(
+					TEXT("筛源: SelectedLens 严格模式 (Stencil=%d, Bias=%.4g) — 就绪"),
+					S->SourceStencilId, S->SourceDepthBias)));
+			}
+			if (FixCustomDepthButton.IsValid())
+			{
+				FixCustomDepthButton->SetVisibility(bNeedFix ? EVisibility::Visible : EVisibility::Collapsed);
+			}
+		}
+		else
+		{
+			SourceStatusTextBlock->SetText(LOCTEXT("SourceLegacy", "筛源: Legacy 全屏模式"));
+			if (FixCustomDepthButton.IsValid())
+			{
+				FixCustomDepthButton->SetVisibility(EVisibility::Collapsed);
+			}
+		}
 	}
 }
 

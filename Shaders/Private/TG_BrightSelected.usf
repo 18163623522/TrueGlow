@@ -1,0 +1,124 @@
+// Copyright pengxiwei. All Rights Reserved.
+
+// S1 严格筛源亮部提取（@1/2 分辨率）：
+// 波前一致 Stencil 优先早退 → 逐纹素 DeviceZ 严格相等检查 → R1(2x2 全允许) / R1b(外圈3x3全允许) / B1(仅Stencil)
+// → 仅在整块通过时才点采样 SceneColor + Karis 平均 + 软阈值（零轮廓泄漏、零双线性串色）。
+
+#include "/Engine/Private/Common.ush"
+#include "/Engine/Private/ScreenPass.ush"
+#include "/Plugin/TrueGlow/Private/TG_Common.ush"
+#include "/Plugin/TrueGlow/Private/TG_SourceSelect.ush"
+
+#ifndef TG_SELECT_FILTER
+#define TG_SELECT_FILTER 0
+#endif
+
+Texture2D SceneColorTexture;
+Texture2D SceneDepthTexture;
+Texture2D CustomDepthTexture;
+Texture2D<uint2> CustomStencilTexture;
+
+SCREEN_PASS_TEXTURE_VIEWPORT(Output)
+
+int2 ColorRectMin;
+int2 ColorRectMax;
+int2 ColorRectSize;
+int2 DepthRectMin;
+int2 DepthRectMax;
+int2 DepthRectSize;
+uint bDepthMatchesColor;
+
+uint StencilId;
+uint StencilMatchMode;
+float DepthBias;
+float Threshold;
+float Knee;
+
+bool CheckTapAllowed(int2 DepthPos)
+{
+	const int2 ClampedPos = clamp(DepthPos, DepthRectMin, DepthRectMax - int2(1, 1));
+	if (!TGMatchStencil(TGLoadStencil(CustomStencilTexture, ClampedPos), StencilId, StencilMatchMode))
+	{
+		return false;
+	}
+#if TG_SELECT_FILTER != 2
+	if (!TGIsDepthVisible(SceneDepthTexture, CustomDepthTexture, ClampedPos, DepthBias))
+	{
+		return false;
+	}
+#endif
+	return true;
+}
+
+void MainPS(float4 SvPosition : SV_POSITION, out float4 OutColor : SV_Target0)
+{
+	const int2 HalfPos = int2(SvPosition.xy);
+	const int2 MaxColor = ColorRectMax - int2(1, 1);
+
+	const int2 P00 = min(ColorRectMin + HalfPos * 2 + int2(0, 0), MaxColor);
+	const int2 P10 = min(ColorRectMin + HalfPos * 2 + int2(1, 0), MaxColor);
+	const int2 P01 = min(ColorRectMin + HalfPos * 2 + int2(0, 1), MaxColor);
+	const int2 P11 = min(ColorRectMin + HalfPos * 2 + int2(1, 1), MaxColor);
+
+	const int2 D00 = TGMapColorToDepthPos(P00, ColorRectMin, ColorRectSize, DepthRectMin, DepthRectSize, bDepthMatchesColor);
+	const int2 D10 = TGMapColorToDepthPos(P10, ColorRectMin, ColorRectSize, DepthRectMin, DepthRectSize, bDepthMatchesColor);
+	const int2 D01 = TGMapColorToDepthPos(P01, ColorRectMin, ColorRectSize, DepthRectMin, DepthRectSize, bDepthMatchesColor);
+	const int2 D11 = TGMapColorToDepthPos(P11, ColorRectMin, ColorRectSize, DepthRectMin, DepthRectSize, bDepthMatchesColor);
+
+	// 1. Stencil 优先早退（95%+ 非目标背景直接跳过 SceneDepth/CustomDepth/SceneColor 读取）
+	if (!TGMatchStencil(TGLoadStencil(CustomStencilTexture, D00), StencilId, StencilMatchMode) ||
+		!TGMatchStencil(TGLoadStencil(CustomStencilTexture, D10), StencilId, StencilMatchMode) ||
+		!TGMatchStencil(TGLoadStencil(CustomStencilTexture, D01), StencilId, StencilMatchMode) ||
+		!TGMatchStencil(TGLoadStencil(CustomStencilTexture, D11), StencilId, StencilMatchMode))
+	{
+		OutColor = float4(0.0, 0.0, 0.0, 0.0);
+		return;
+	}
+
+	// 2. 严格深度可见性（B1 模式下跳过深度比较，由全遮挡物写 CustomDepth 决定可见性）
+#if TG_SELECT_FILTER != 2
+	if (!TGIsDepthVisible(SceneDepthTexture, CustomDepthTexture, D00, DepthBias) ||
+		!TGIsDepthVisible(SceneDepthTexture, CustomDepthTexture, D10, DepthBias) ||
+		!TGIsDepthVisible(SceneDepthTexture, CustomDepthTexture, D01, DepthBias) ||
+		!TGIsDepthVisible(SceneDepthTexture, CustomDepthTexture, D11, DepthBias))
+	{
+		OutColor = float4(0.0, 0.0, 0.0, 0.0);
+		return;
+	}
+#endif
+
+	// 3. R1b 可选：对“已允许”掩膜做 3x3 腐蚀（检查 2x2 块外围 12 个邻域纹素）
+#if TG_SELECT_FILTER == 1
+	[unroll]
+	for (int dy = -1; dy <= 2; ++dy)
+	{
+		[unroll]
+		for (int dx = -1; dx <= 2; ++dx)
+		{
+			if (dx >= 0 && dx <= 1 && dy >= 0 && dy <= 1)
+			{
+				continue;
+			}
+			if (!CheckTapAllowed(D00 + int2(dx, dy)))
+			{
+				OutColor = float4(0.0, 0.0, 0.0, 0.0);
+				return;
+			}
+		}
+	}
+#endif
+
+	// 4. 整块 4 tap 均获准：点加载 SceneColor（杜绝双线性从邻近未授权亮板串色）
+	const float3 S00 = TGSanitize(SceneColorTexture.Load(int3(P00, 0)).rgb);
+	const float3 S10 = TGSanitize(SceneColorTexture.Load(int3(P10, 0)).rgb);
+	const float3 S01 = TGSanitize(SceneColorTexture.Load(int3(P01, 0)).rgb);
+	const float3 S11 = TGSanitize(SceneColorTexture.Load(int3(P11, 0)).rgb);
+
+	const float W0 = 1.0 / (1.0 + max(S00.r, max(S00.g, S00.b)));
+	const float W1 = 1.0 / (1.0 + max(S10.r, max(S10.g, S10.b)));
+	const float W2 = 1.0 / (1.0 + max(S01.r, max(S01.g, S01.b)));
+	const float W3 = 1.0 / (1.0 + max(S11.r, max(S11.g, S11.b)));
+
+	const float3 Karis = (S00 * W0 + S10 * W1 + S01 * W2 + S11 * W3) / max(W0 + W1 + W2 + W3, 1e-5);
+	OutColor = float4(TGSoftThreshold(Karis, Threshold, Knee), 0.0);
+}

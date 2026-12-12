@@ -23,11 +23,29 @@ FTrueGlowParams UTrueGlowSettings::BuildParams() const
 	P.BloomInnerTint = BloomInnerTint;
 	P.BloomOuterTint = BloomOuterTint;
 	P.GlowSaturation = GlowSaturation;
+	P.MidHaloStretchX = MidHaloStretchX;
+	P.bFastPyramid = bFastPyramid;
+
+	// 严格筛源（R4-B2）
+	P.SourceMode = static_cast<int32>(SourceMode);
+	P.SourceStencilId = SourceStencilId;
+	P.SourceStencilMatchMode = static_cast<int32>(SourceStencilMatchMode);
+	P.SourceFilterMode = static_cast<int32>(SourceFilterMode);
+	P.SourceDepthBias = SourceDepthBias;
+	P.bRequireCustomDepthJitterMatch = bRequireCustomDepthJitterMatch;
 
 	// CVar 运行时覆盖（负值 = 不覆盖；供控制台实时调参）
 	if (TrueGlowCVars::BloomIntensityOverride() >= 0.0f) { P.BloomIntensity = TrueGlowCVars::BloomIntensityOverride(); }
 	if (TrueGlowCVars::BloomThresholdOverride() >= 0.0f) { P.BloomThreshold = TrueGlowCVars::BloomThresholdOverride(); }
 	if (TrueGlowCVars::BloomLevelsOverride() >= 1) { P.BloomLevels = TrueGlowCVars::BloomLevelsOverride(); }
+	if (TrueGlowCVars::BloomMidStretchXOverride() > 0.0f) { P.MidHaloStretchX = TrueGlowCVars::BloomMidStretchXOverride(); }
+	if (TrueGlowCVars::FastPyramidOverride() >= 0) { P.bFastPyramid = (TrueGlowCVars::FastPyramidOverride() != 0); }
+	if (TrueGlowCVars::SourceModeOverride() >= 0) { P.SourceMode = FMath::Clamp(TrueGlowCVars::SourceModeOverride(), 0, 1); }
+	if (TrueGlowCVars::SourceStencilIdOverride() >= 0) { P.SourceStencilId = FMath::Clamp(TrueGlowCVars::SourceStencilIdOverride(), 0, 255); }
+	if (TrueGlowCVars::SourceMatchModeOverride() >= 0) { P.SourceStencilMatchMode = FMath::Clamp(TrueGlowCVars::SourceMatchModeOverride(), 0, 2); }
+	if (TrueGlowCVars::SourceFilterModeOverride() >= 0) { P.SourceFilterMode = FMath::Clamp(TrueGlowCVars::SourceFilterModeOverride(), 0, 2); }
+	if (TrueGlowCVars::SourceDepthBiasOverride() >= 0.0f) { P.SourceDepthBias = TrueGlowCVars::SourceDepthBiasOverride(); }
+	if (TrueGlowCVars::SourceRequireJitterMatchOverride() >= 0) { P.bRequireCustomDepthJitterMatch = (TrueGlowCVars::SourceRequireJitterMatchOverride() != 0); }
 	P.bStreakEnabled = bStreakEnabled;
 	P.StreakIntensity = StreakIntensity;
 	P.StreakTint = StreakTint;

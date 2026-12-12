@@ -1,13 +1,26 @@
 // Copyright pengxiwei. All Rights Reserved.
 
 // S6 全分辨率合成：Scene + Bloom * Intensity（HDR 加法），饱和度收口。
-// 子矩形安全（编辑器池化纹理 ViewRect != Extent）：
-// 输出纹理与输入 SceneColor 同 extent、只写 ViewRect 子矩形，UV 按子矩形换算。
-// DebugStage>0 时把中间纹理直接上屏（Reinhard 压缩便于观察 HDR）。
+// 编译期特化（R4-B3 GPU 预算优化）：
+// - TG_USE_AUX_CHANNELS=0 时完全剔除 Streak/Glare/Flare/GodRays/SpeedLines 纹理采样；
+// - TG_USE_CINEMATIC_FX=0 时完全剔除色散/脏镜头/双色温/电影柔光分支；
+// - TG_USE_DEBUG_VIEW=0 时仅保留产品合成路径（纯 Bloom 路径仅 2 次纹理采样）。
 
 #include "/Engine/Private/Common.ush"
 #include "/Engine/Private/ScreenPass.ush"
 #include "/Plugin/TrueGlow/Private/TG_Common.ush"
+
+#ifndef TG_USE_AUX_CHANNELS
+#define TG_USE_AUX_CHANNELS 1
+#endif
+
+#ifndef TG_USE_CINEMATIC_FX
+#define TG_USE_CINEMATIC_FX 1
+#endif
+
+#ifndef TG_USE_DEBUG_VIEW
+#define TG_USE_DEBUG_VIEW 1
+#endif
 
 Texture2D SceneTexture;
 SamplerState SceneSampler;
@@ -41,7 +54,7 @@ SamplerState SpeedLinesSampler;
 float SpeedLinesIntensity;
 
 // ---- 电影质感（高级）----
-Texture2D FilmSoftTexture;    // 金字塔粗级纹理（电影柔光源）
+Texture2D FilmSoftTexture;
 SamplerState FilmSoftSampler;
 float LensDirtIntensity;
 float FilmSoftIntensity;
@@ -50,8 +63,9 @@ float4 WarmCoreColor;
 float4 CoolFringeColor;
 float BloomDispersion;
 
-Texture2D DebugTexture;   // tg.Debug.Stage 对应的中间纹理（无调试时绑 BlackDummy）
+Texture2D DebugTexture;   // tg.Debug.Stage 对应的中间纹理
 SamplerState DebugSampler;
+SamplerState DebugPointSampler;
 int DebugStage;
 
 float BloomIntensity;
@@ -59,48 +73,80 @@ float GlowSaturation;
 
 void MainPS(float4 SvPosition : SV_POSITION, out float4 OutColor : SV_Target0)
 {
-	// SvPosition 在输出纹理上位于 ViewRect 子矩形内 → 先换算到视口 UV [0,1]
 	const float2 TexUV = SvPosition.xy * Output_ExtentInverse;
 	const float2 UV = (TexUV - Output_UVViewportMin) / max(Output_UVViewportSize, float2(0.0001, 0.0001));
+	const float2 SafeUV = clamp(UV, 0.0.xx, 1.0.xx);
 
-	if (DebugStage >= 1 && DebugStage <= 6)
+#if TG_USE_DEBUG_VIEW
+	if (DebugStage == 7)
 	{
-		float3 D = Texture2DSampleLevel(DebugTexture, DebugSampler, clamp(UV, 0.0.xx, 1.0.xx), 0).rgb;
-		D = TGSanitize(D);
-		OutColor = float4(D / (1.0 + D), 1.0);   // Reinhard：HDR 中间结果压到可视范围
+		// SourceMask 诊断视图：原样输出 R(块允许)/G(Stencil)/B(深度可见)，不做 Reinhard 压缩
+		float3 Mask = Texture2DSampleLevel(DebugTexture, DebugPointSampler, SafeUV, 0).rgb;
+		OutColor = float4(Mask, 1.0);
 		return;
 	}
+	if (DebugStage == 8)
+	{
+		// SelectedBright 诊断视图：最近邻点采样放大 + Reinhard
+		float3 D = TGSanitize(Texture2DSampleLevel(DebugTexture, DebugPointSampler, SafeUV, 0).rgb);
+		OutColor = float4(D / (1.0 + D), 1.0);
+		return;
+	}
+	if (DebugStage >= 1 && DebugStage <= 5)
+	{
+		float3 D = TGSanitize(Texture2DSampleLevel(DebugTexture, DebugSampler, SafeUV, 0).rgb);
+		OutColor = float4(D / (1.0 + D), 1.0);
+		return;
+	}
+#endif
 
 	const float2 SceneUV = clamp(
 		UV * SceneUVScaleBias.xy + SceneUVScaleBias.zw,
 		Scene_UVViewportBilinearMin, Scene_UVViewportBilinearMax);
 
-	const float2 SafeUV = clamp(UV, 0.0.xx, 1.0.xx);
-
 	float3 Scene = Texture2DSampleLevel(SceneTexture, SceneSampler, SceneUV, 0).rgb;
-	float3 Bloom = Texture2DSampleLevel(BloomTexture, BloomSampler, SafeUV, 0).rgb;
-	Bloom = TGSanitize(Bloom);
+	float3 Bloom = TGSanitize(Texture2DSampleLevel(BloomTexture, BloomSampler, SafeUV, 0).rgb);
 
-	// 径向色散：辉光层三通道径向偏移（不碰场景色）
+#if TG_USE_CINEMATIC_FX
+	// 径向色散：辉光层三通道径向偏移（修复旧版 G 通道误读 Bloom.r）
 	if (BloomDispersion > 0.001)
 	{
 		const float2 DirC = (UV - 0.5) * BloomDispersion * 0.01;
 		Bloom = float3(
 			Texture2DSampleLevel(BloomTexture, BloomSampler, clamp(UV + DirC, 0.0.xx, 1.0.xx), 0).r,
-			Bloom.r,
+			Bloom.g,
 			Texture2DSampleLevel(BloomTexture, BloomSampler, clamp(UV - DirC, 0.0.xx, 1.0.xx), 0).b);
 	}
+#endif
 
 	Bloom = Bloom * BloomIntensity;
 	Bloom = lerp(TGLuma(Bloom).xxx, Bloom, GlowSaturation);
 
-	float3 Streak = TGSanitize(Texture2DSampleLevel(StreakTexture, StreakSampler, SafeUV, 0).rgb) * StreakIntensity;
-	float3 Glare = TGSanitize(Texture2DSampleLevel(GlareTexture, GlareSampler, SafeUV, 0).rgb) * GlareIntensity;
-	float3 Flare = TGSanitize(Texture2DSampleLevel(FlareTexture, FlareSampler, SafeUV, 0).rgb) * FlareIntensity;
+	float3 Glow = Bloom;
+	float3 ExtraGlow = float3(0.0, 0.0, 0.0);
 
-	// ---- 电影质感作用域：泛光 + 光条 ----
-	float3 Glow = Bloom + Streak;
+#if TG_USE_AUX_CHANNELS
+	float3 Streak = (StreakIntensity > 0.0001)
+		? TGSanitize(Texture2DSampleLevel(StreakTexture, StreakSampler, SafeUV, 0).rgb) * StreakIntensity
+		: float3(0.0, 0.0, 0.0);
+	float3 Glare = (GlareIntensity > 0.0001)
+		? TGSanitize(Texture2DSampleLevel(GlareTexture, GlareSampler, SafeUV, 0).rgb) * GlareIntensity
+		: float3(0.0, 0.0, 0.0);
+	float3 Flare = (FlareIntensity > 0.0001)
+		? TGSanitize(Texture2DSampleLevel(FlareTexture, FlareSampler, SafeUV, 0).rgb) * FlareIntensity
+		: float3(0.0, 0.0, 0.0);
+	float3 GodRays = (GodRaysIntensity > 0.0001)
+		? TGSanitize(Texture2DSampleLevel(GodRaysTexture, GodRaysSampler, SafeUV, 0).rgb) * GodRaysIntensity
+		: float3(0.0, 0.0, 0.0);
+	float3 SpeedLines = (SpeedLinesIntensity > 0.0001)
+		? TGSanitize(Texture2DSampleLevel(SpeedLinesTexture, SpeedLinesSampler, SafeUV, 0).rgb) * SpeedLinesIntensity
+		: float3(0.0, 0.0, 0.0);
 
+	Glow += Streak;
+	ExtraGlow += Glare + Flare + GodRays + SpeedLines;
+#endif
+
+#if TG_USE_CINEMATIC_FX
 	if (LensDirtIntensity > 0.001)
 	{
 		Glow *= (1.0 + (TGProceduralDirt(UV) - 0.3) * LensDirtIntensity);
@@ -113,11 +159,21 @@ void MainPS(float4 SvPosition : SV_POSITION, out float4 OutColor : SV_Target0)
 		Glow = lerp(Glow, Glow * TintCol, DualTintStrength);
 	}
 
-	// 电影柔光：金字塔粗级宽晕低频层
-	float3 FilmSoft = TGSanitize(Texture2DSampleLevel(FilmSoftTexture, FilmSoftSampler, SafeUV, 0).rgb) * FilmSoftIntensity;
+	if (FilmSoftIntensity > 0.001)
+	{
+		ExtraGlow += TGSanitize(Texture2DSampleLevel(FilmSoftTexture, FilmSoftSampler, SafeUV, 0).rgb) * FilmSoftIntensity;
+	}
+#endif
 
-	float3 GodRays = Texture2DSampleLevel(GodRaysTexture, GodRaysSampler, SafeUV, 0).rgb * GodRaysIntensity;
-	float3 SpeedLines = TGSanitize(Texture2DSampleLevel(SpeedLinesTexture, SpeedLinesSampler, SafeUV, 0).rgb) * SpeedLinesIntensity;
+	const float3 CombinedGlow = Glow + ExtraGlow;
 
-	OutColor = float4(Scene + Glow + Glare + Flare + FilmSoft + GodRays + SpeedLines, 1.0);
+#if TG_USE_DEBUG_VIEW
+	if (DebugStage == 6)
+	{
+		OutColor = float4(CombinedGlow / (1.0 + CombinedGlow), 1.0);
+		return;
+	}
+#endif
+
+	OutColor = float4(Scene + CombinedGlow, 1.0);
 }

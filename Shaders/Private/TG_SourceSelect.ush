@@ -1,0 +1,54 @@
+// Copyright pengxiwei. All Rights Reserved.
+
+#pragma once
+
+#include "/Engine/Public/Platform.ush"
+
+// TrueGlow R4-B2 严格筛源共享函数（供 TG_BrightSelected.usf 与 TG_SourceMaskDebug.usf 共用）。
+
+bool TGMatchStencil(uint StencilVal, uint TargetId, uint MatchMode)
+{
+	if (MatchMode == 1u)
+	{
+		return (StencilVal & TargetId) != 0u;
+	}
+	if (MatchMode == 2u)
+	{
+		return StencilVal != 0u;
+	}
+	return StencilVal == TargetId;
+}
+
+uint TGLoadStencil(Texture2D<uint2> CustomStencilTex, int2 DepthPos)
+{
+	return CustomStencilTex.Load(int3(DepthPos, 0)) STENCIL_COMPONENT_SWIZZLE;
+}
+
+bool TGIsDepthVisible(Texture2D SceneDepthTex, Texture2D CustomDepthTex, int2 DepthPos, float DepthBias)
+{
+	const float CustomZ = CustomDepthTex.Load(int3(DepthPos, 0)).r;
+	if (CustomZ <= 0.0)
+	{
+		return false;
+	}
+	const float SceneZ = SceneDepthTex.Load(int3(DepthPos, 0)).r;
+	return abs(CustomZ - SceneZ) <= DepthBias;
+}
+
+int2 TGMapColorToDepthPos(
+	int2 ColorPos,
+	int2 ColorRectMin,
+	int2 ColorRectSize,
+	int2 DepthRectMin,
+	int2 DepthRectSize,
+	uint bExactMatch)
+{
+	const int2 Rel = ColorPos - ColorRectMin;
+	if (bExactMatch != 0u)
+	{
+		return DepthRectMin + clamp(Rel, int2(0, 0), DepthRectSize - int2(1, 1));
+	}
+	const float2 Norm = (float2(Rel) + 0.5) / max(float2(ColorRectSize), float2(1.0, 1.0));
+	const int2 Mapped = int2(floor(Norm * float2(DepthRectSize)));
+	return DepthRectMin + clamp(Mapped, int2(0, 0), DepthRectSize - int2(1, 1));
+}

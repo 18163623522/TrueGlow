@@ -6,6 +6,29 @@
 #include "TrueGlowTypes.h"
 #include "TrueGlowSettings.generated.h"
 
+UENUM(BlueprintType)
+enum class ETrueGlowSourceMode : uint8
+{
+	Legacy       UMETA(DisplayName = "Legacy 全屏（默认）"),
+	SelectedLens UMETA(DisplayName = "SelectedLens 严格筛源（CustomDepth+Stencil）"),
+};
+
+UENUM(BlueprintType)
+enum class ETrueGlowStencilMatch : uint8
+{
+	ExactId    UMETA(DisplayName = "精确 ID (==)"),
+	Bitmask    UMETA(DisplayName = "位掩码 (& != 0)"),
+	AnyNonZero UMETA(DisplayName = "任意非零 (!= 0)"),
+};
+
+UENUM(BlueprintType)
+enum class ETrueGlowSelectFilter : uint8
+{
+	StrictBlockAll4 UMETA(DisplayName = "R1 2x2 块全允许（推荐）"),
+	StrictErode3x3  UMETA(DisplayName = "R1b 允许掩膜 3x3 腐蚀"),
+	StencilOnlyB1   UMETA(DisplayName = "B1 仅 Stencil（需遮挡物也写 CustomDepth）"),
+};
+
 UENUM()
 enum class ETrueGlowShape : uint8
 {
@@ -69,6 +92,29 @@ public:
 	UPROPERTY(EditAnywhere, Config, Category = "性能 Perf", meta = (DisplayName = "手动档位 ManualTier", ToolTip = "0=Minimal 仅泛光 1=Fast +星芒 2=Medium +光条 3=High +光斑 4=Ultra 全开6级", ClampMin = "0", ClampMax = "4", ClampType = "int"))
 	int32 ManualTier = 3;
 
+	UPROPERTY(EditAnywhere, Config, Category = "性能 Perf", meta = (DisplayName = "快速金字塔 FastPyramid", ToolTip = "开启时升采样用 4-tap 双线性 Tent、L2..L5 降采样用 5-tap Dual-Filter（大幅降低 GPU 耗时）"))
+	bool bFastPyramid = true;
+
+	// ---------------- 筛源 Source Selection ----------------
+
+	UPROPERTY(EditAnywhere, Config, Category = "筛源 Source Selection", meta = (DisplayName = "筛源模式 SourceMode", ToolTip = "Legacy=全屏亮部提取；SelectedLens=仅对标记了 CustomDepth+Stencil 的授权表面严格筛选"))
+	ETrueGlowSourceMode SourceMode = ETrueGlowSourceMode::Legacy;
+
+	UPROPERTY(EditAnywhere, Config, Category = "筛源 Source Selection", meta = (DisplayName = "目标 Stencil ID", EditCondition = "SourceMode == ETrueGlowSourceMode::SelectedLens", ClampMin = "1", ClampMax = "255", ClampType = "int"))
+	int32 SourceStencilId = 200;
+
+	UPROPERTY(EditAnywhere, Config, Category = "筛源 Source Selection", meta = (DisplayName = "Stencil 匹配方式", EditCondition = "SourceMode == ETrueGlowSourceMode::SelectedLens"))
+	ETrueGlowStencilMatch SourceStencilMatchMode = ETrueGlowStencilMatch::ExactId;
+
+	UPROPERTY(EditAnywhere, Config, Category = "筛源 Source Selection", meta = (DisplayName = "严格过滤规则 FilterMode", EditCondition = "SourceMode == ETrueGlowSourceMode::SelectedLens", ToolTip = "R1=2x2块4采样全通过；R1b=外围3x3允许掩膜腐蚀；B1=仅Stencil"))
+	ETrueGlowSelectFilter SourceFilterMode = ETrueGlowSelectFilter::StrictBlockAll4;
+
+	UPROPERTY(EditAnywhere, Config, Category = "筛源 Source Selection", meta = (DisplayName = "深度相等容差 DepthBias", EditCondition = "SourceMode == ETrueGlowSourceMode::SelectedLens", ToolTip = "设备 Z 容差，0.0=严格相等（R4-B2 推荐，防止近贴未授权亮板泄漏）", ClampMin = "0", ClampMax = "0.01"))
+	float SourceDepthBias = 0.0f;
+
+	UPROPERTY(EditAnywhere, Config, Category = "筛源 Source Selection", meta = (DisplayName = "严格校验 TAA/TSR 抖动同步", EditCondition = "SourceMode == ETrueGlowSourceMode::SelectedLens", ToolTip = "开启时若 TAA/TSR 下 r.CustomDepthTemporalAAJitter==0 则严闭零辉光，避免斜面错误熄灭/泄漏"))
+	bool bRequireCustomDepthJitterMatch = true;
+
 	// ---------------- 泛光 Bloom ----------------
 
 	UPROPERTY(EditAnywhere, Config, Category = "泛光 Bloom", meta = (DisplayName = "启用泛光 BloomEnabled"))
@@ -94,6 +140,9 @@ public:
 
 	UPROPERTY(EditAnywhere, Config, Category = "泛光 Bloom", meta = (DisplayName = "辉光饱和度 GlowSaturation", ToolTip = "合成时对辉光层统一饱和度；1=原样，<1 收敛、>1 更艳", ClampMin = "0", ClampMax = "4"))
 	float GlowSaturation = 1.05f;
+
+	UPROPERTY(EditAnywhere, Config, Category = "泛光 Bloom", meta = (DisplayName = "中距光晕横向拉伸 MidHaloStretchX", ToolTip = "仅对中距离金字塔级（L2..L3）做水平各向异性拉伸；1.0=不拉伸", ClampMin = "0.25", ClampMax = "4"))
+	float MidHaloStretchX = 1.0f;
 
 	// ---------------- 横向光条 Streak ----------------
 

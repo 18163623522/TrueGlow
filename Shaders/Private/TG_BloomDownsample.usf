@@ -1,11 +1,15 @@
 // Copyright pengxiwei. All Rights Reserved.
 
-// S2a 金字塔降采样：COD:AW 13-tap（角点/十字/对角加权的抗闪烁核）。
+// S2a 金字塔降采样：L1 用 COD:AW 13-tap 抗闪烁；L2..L5 在快速模式下用 5-tap Dual-Filter（省 60% 纹理读取）。
 // 无阈值——阈值只在 S1 做一次。金字塔内部纹理 ViewRect == Extent（恒等映射）。
 
 #include "/Engine/Private/Common.ush"
 #include "/Engine/Private/ScreenPass.ush"
 #include "/Plugin/TrueGlow/Private/TG_Common.ush"
+
+#ifndef TG_FAST_DOWNSAMPLE
+#define TG_FAST_DOWNSAMPLE 0
+#endif
 
 Texture2D InputTexture;
 SamplerState InputSampler;
@@ -27,6 +31,13 @@ void MainPS(float4 SvPosition : SV_POSITION, out float4 OutColor : SV_Target0)
 	const float dx = Input_ExtentInverse.x;
 	const float dy = Input_ExtentInverse.y;
 
+#if TG_FAST_DOWNSAMPLE
+	float3 Color = Tap(UV) * 0.5;
+	Color += Tap(UV + float2(-dx, -dy)) * 0.125;
+	Color += Tap(UV + float2( dx, -dy)) * 0.125;
+	Color += Tap(UV + float2(-dx,  dy)) * 0.125;
+	Color += Tap(UV + float2( dx,  dy)) * 0.125;
+#else
 	const float3 a = Tap(UV + float2(-2.0 * dx,  2.0 * dy));
 	const float3 b = Tap(UV + float2( 0.0,       2.0 * dy));
 	const float3 c = Tap(UV + float2( 2.0 * dx,  2.0 * dy));
@@ -46,6 +57,7 @@ void MainPS(float4 SvPosition : SV_POSITION, out float4 OutColor : SV_Target0)
 	Color += (a + c + g + i) * 0.03125;
 	Color += (b + d + f + h) * 0.0625;
 	Color += (j + k + l + m) * 0.125;
+#endif
 
 	OutColor = float4(Color, 1.0);
 }

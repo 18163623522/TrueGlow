@@ -24,6 +24,7 @@ public class TrueGlowEditor : ModuleRules
 			"InputCore",
 			"UnrealEd",
 			"PropertyEditor",
+			"RenderCore",
 		});
 	}
 }

@@ -1,0 +1,103 @@
+// Copyright pengxiwei. All Rights Reserved.
+
+// tg.Debug.Stage == 7 诊断视图（仅调试时派发）：
+// R = 所属 2x2 块是否通过当前严格筛源规则（与 TG_BrightSelected 完全一致）
+// G = 本像素 Stencil 是否命中
+// B = 本像素深度可见性是否通过
+
+#include "/Engine/Private/Common.ush"
+#include "/Engine/Private/ScreenPass.ush"
+#include "/Plugin/TrueGlow/Private/TG_SourceSelect.ush"
+
+#ifndef TG_SELECT_FILTER
+#define TG_SELECT_FILTER 0
+#endif
+
+Texture2D SceneDepthTexture;
+Texture2D CustomDepthTexture;
+Texture2D<uint2> CustomStencilTexture;
+
+SCREEN_PASS_TEXTURE_VIEWPORT(Output)
+
+int2 ColorRectMin;
+int2 ColorRectMax;
+int2 ColorRectSize;
+int2 DepthRectMin;
+int2 DepthRectMax;
+int2 DepthRectSize;
+uint bDepthMatchesColor;
+
+uint StencilId;
+uint StencilMatchMode;
+float DepthBias;
+
+bool CheckTapAllowed(int2 DepthPos)
+{
+	const int2 ClampedPos = clamp(DepthPos, DepthRectMin, DepthRectMax - int2(1, 1));
+	if (!TGMatchStencil(TGLoadStencil(CustomStencilTexture, ClampedPos), StencilId, StencilMatchMode))
+	{
+		return false;
+	}
+#if TG_SELECT_FILTER != 2
+	if (!TGIsDepthVisible(SceneDepthTexture, CustomDepthTexture, ClampedPos, DepthBias))
+	{
+		return false;
+	}
+#endif
+	return true;
+}
+
+void MainPS(float4 SvPosition : SV_POSITION, out float4 OutColor : SV_Target0)
+{
+	// Output 是 0..FullSize 的精确视口纹理，还原到全分辨率颜色坐标
+	const int2 LocalPos = int2(SvPosition.xy);
+	const int2 ColorPos = min(ColorRectMin + LocalPos, ColorRectMax - int2(1, 1));
+	const int2 DepthPos = TGMapColorToDepthPos(ColorPos, ColorRectMin, ColorRectSize, DepthRectMin, DepthRectSize, bDepthMatchesColor);
+
+	const bool bOwnStencil = TGMatchStencil(TGLoadStencil(CustomStencilTexture, DepthPos), StencilId, StencilMatchMode);
+	const bool bOwnDepth = TGIsDepthVisible(SceneDepthTexture, CustomDepthTexture, DepthPos, DepthBias);
+
+	// 所属 2x2 块起点（与 TG_BrightSelected HalfPos * 2 对齐）
+	const int2 BlockOrigin = ColorRectMin + (LocalPos & ~1);
+	const int2 MaxColor = ColorRectMax - int2(1, 1);
+
+	const int2 D00 = TGMapColorToDepthPos(min(BlockOrigin + int2(0, 0), MaxColor), ColorRectMin, ColorRectSize, DepthRectMin, DepthRectSize, bDepthMatchesColor);
+	const int2 D10 = TGMapColorToDepthPos(min(BlockOrigin + int2(1, 0), MaxColor), ColorRectMin, ColorRectSize, DepthRectMin, DepthRectSize, bDepthMatchesColor);
+	const int2 D01 = TGMapColorToDepthPos(min(BlockOrigin + int2(0, 1), MaxColor), ColorRectMin, ColorRectSize, DepthRectMin, DepthRectSize, bDepthMatchesColor);
+	const int2 D11 = TGMapColorToDepthPos(min(BlockOrigin + int2(1, 1), MaxColor), ColorRectMin, ColorRectSize, DepthRectMin, DepthRectSize, bDepthMatchesColor);
+
+	bool bBlockAllowed =
+		CheckTapAllowed(D00) &&
+		CheckTapAllowed(D10) &&
+		CheckTapAllowed(D01) &&
+		CheckTapAllowed(D11);
+
+#if TG_SELECT_FILTER == 1
+	if (bBlockAllowed)
+	{
+		[unroll]
+		for (int dy = -1; dy <= 2; ++dy)
+		{
+			[unroll]
+			for (int dx = -1; dx <= 2; ++dx)
+			{
+				if (dx >= 0 && dx <= 1 && dy >= 0 && dy <= 1)
+				{
+					continue;
+				}
+				if (!CheckTapAllowed(D00 + int2(dx, dy)))
+				{
+					bBlockAllowed = false;
+					break;
+				}
+			}
+			if (!bBlockAllowed)
+			{
+				break;
+			}
+		}
+	}
+#endif
+
+	OutColor = float4(bBlockAllowed ? 1.0 : 0.0, bOwnStencil ? 1.0 : 0.0, bOwnDepth ? 1.0 : 0.0, 1.0);
+}

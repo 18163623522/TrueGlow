@@ -32,4 +32,6 @@ private:
 	TSharedPtr<SComboBox<TSharedPtr<FString>>> PresetCombo;
 	TSharedPtr<IDetailsView> DetailsView;
 	TSharedPtr<class STextBlock> TierTextBlock;
+	TSharedPtr<class STextBlock> SourceStatusTextBlock;
+	TSharedPtr<class SButton> FixCustomDepthButton;
 };

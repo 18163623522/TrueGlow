@@ -6,15 +6,16 @@
 #include "GlobalShader.h"
 #include "ScreenPass.h"
 #include "Shader.h"
+#include "ShaderParameterUtils.h"
 
 /**
  * TrueGlow v2 全局 shader 声明（一段一 class）。
- * 本头文件只允许被 TrueGlowViewExtension.cpp 包含（IMPLEMENT_GLOBAL_SHADER 单 TU 约束）。
- * USF 参数名与 SHADER_PARAMETER 必须一一对应（含 SCREEN_PASS_TEXTURE_VIEWPORT 宏展开）。
+ * IMPLEMENT_GLOBAL_SHADER 位于 TrueGlowViewExtension.cpp（单 TU 约束），
+ * 本头文件可被自动化测试（TrueGlowShaderTests.cpp）安全包含以校验全排列注册。
  */
 
 // ---------------------------------------------------------------------------
-// S1 亮部提取（TG_BrightPass.usf）
+// S1 亮部提取（Legacy 全屏，TG_BrightPass.usf）
 BEGIN_SHADER_PARAMETER_STRUCT(FTGBrightPassParameters, )
 	SHADER_PARAMETER_STRUCT(FScreenPassTextureViewportParameters, Input)
 	SHADER_PARAMETER_STRUCT(FScreenPassTextureViewportParameters, Output)
@@ -35,6 +36,69 @@ public:
 };
 
 // ---------------------------------------------------------------------------
+// S1b 严格筛源亮部提取（SelectedLens，TG_BrightSelected.usf）
+BEGIN_SHADER_PARAMETER_STRUCT(FTGBrightSelectedParameters, )
+	SHADER_PARAMETER_STRUCT(FScreenPassTextureViewportParameters, Output)
+	SHADER_PARAMETER_RDG_TEXTURE(Texture2D, SceneColorTexture)
+	SHADER_PARAMETER_RDG_TEXTURE(Texture2D, SceneDepthTexture)
+	SHADER_PARAMETER_RDG_TEXTURE(Texture2D, CustomDepthTexture)
+	SHADER_PARAMETER_RDG_TEXTURE_SRV(Texture2D<uint2>, CustomStencilTexture)
+	SHADER_PARAMETER(FIntPoint, ColorRectMin)
+	SHADER_PARAMETER(FIntPoint, ColorRectMax)
+	SHADER_PARAMETER(FIntPoint, ColorRectSize)
+	SHADER_PARAMETER(FIntPoint, DepthRectMin)
+	SHADER_PARAMETER(FIntPoint, DepthRectMax)
+	SHADER_PARAMETER(FIntPoint, DepthRectSize)
+	SHADER_PARAMETER(uint32, bDepthMatchesColor)
+	SHADER_PARAMETER(uint32, StencilId)
+	SHADER_PARAMETER(uint32, StencilMatchMode)
+	SHADER_PARAMETER(float, DepthBias)
+	SHADER_PARAMETER(float, Threshold)
+	SHADER_PARAMETER(float, Knee)
+	RENDER_TARGET_BINDING_SLOTS()
+END_SHADER_PARAMETER_STRUCT()
+
+class FTGBrightSelectedPS : public FGlobalShader
+{
+public:
+	class FFilterMode : SHADER_PERMUTATION_INT("TG_SELECT_FILTER", 3);
+	using FPermutationDomain = TShaderPermutationDomain<FFilterMode>;
+	using FParameters = FTGBrightSelectedParameters;
+	DECLARE_GLOBAL_SHADER(FTGBrightSelectedPS);
+	SHADER_USE_PARAMETER_STRUCT(FTGBrightSelectedPS, FGlobalShader);
+};
+
+// ---------------------------------------------------------------------------
+// S1c SourceMask 诊断视图（仅 DebugStage == 7 时派发，TG_SourceMaskDebug.usf）
+BEGIN_SHADER_PARAMETER_STRUCT(FTGSourceMaskDebugParameters, )
+	SHADER_PARAMETER_STRUCT(FScreenPassTextureViewportParameters, Output)
+	SHADER_PARAMETER_RDG_TEXTURE(Texture2D, SceneDepthTexture)
+	SHADER_PARAMETER_RDG_TEXTURE(Texture2D, CustomDepthTexture)
+	SHADER_PARAMETER_RDG_TEXTURE_SRV(Texture2D<uint2>, CustomStencilTexture)
+	SHADER_PARAMETER(FIntPoint, ColorRectMin)
+	SHADER_PARAMETER(FIntPoint, ColorRectMax)
+	SHADER_PARAMETER(FIntPoint, ColorRectSize)
+	SHADER_PARAMETER(FIntPoint, DepthRectMin)
+	SHADER_PARAMETER(FIntPoint, DepthRectMax)
+	SHADER_PARAMETER(FIntPoint, DepthRectSize)
+	SHADER_PARAMETER(uint32, bDepthMatchesColor)
+	SHADER_PARAMETER(uint32, StencilId)
+	SHADER_PARAMETER(uint32, StencilMatchMode)
+	SHADER_PARAMETER(float, DepthBias)
+	RENDER_TARGET_BINDING_SLOTS()
+END_SHADER_PARAMETER_STRUCT()
+
+class FTGSourceMaskDebugPS : public FGlobalShader
+{
+public:
+	class FFilterMode : SHADER_PERMUTATION_INT("TG_SELECT_FILTER", 3);
+	using FPermutationDomain = TShaderPermutationDomain<FFilterMode>;
+	using FParameters = FTGSourceMaskDebugParameters;
+	DECLARE_GLOBAL_SHADER(FTGSourceMaskDebugPS);
+	SHADER_USE_PARAMETER_STRUCT(FTGSourceMaskDebugPS, FGlobalShader);
+};
+
+// ---------------------------------------------------------------------------
 // S2a 金字塔降采样（TG_BloomDownsample.usf）
 BEGIN_SHADER_PARAMETER_STRUCT(FTGBloomDownsampleParameters, )
 	SHADER_PARAMETER_STRUCT(FScreenPassTextureViewportParameters, Input)
@@ -47,6 +111,8 @@ END_SHADER_PARAMETER_STRUCT()
 class FTGBloomDownsamplePS : public FGlobalShader
 {
 public:
+	class FFastDownsample : SHADER_PERMUTATION_BOOL("TG_FAST_DOWNSAMPLE");
+	using FPermutationDomain = TShaderPermutationDomain<FFastDownsample>;
 	using FParameters = FTGBloomDownsampleParameters;
 	DECLARE_GLOBAL_SHADER(FTGBloomDownsamplePS);
 	SHADER_USE_PARAMETER_STRUCT(FTGBloomDownsamplePS, FGlobalShader);
@@ -63,12 +129,15 @@ BEGIN_SHADER_PARAMETER_STRUCT(FTGBloomUpsampleParameters, )
 	SHADER_PARAMETER_SAMPLER(SamplerState, HighSampler)
 	SHADER_PARAMETER(FVector4f, Tint)
 	SHADER_PARAMETER(float, Weight)
+	SHADER_PARAMETER(FVector2f, SampleScale)
 	RENDER_TARGET_BINDING_SLOTS()
 END_SHADER_PARAMETER_STRUCT()
 
 class FTGBloomUpsamplePS : public FGlobalShader
 {
 public:
+	class FFastUpsample : SHADER_PERMUTATION_BOOL("TG_FAST_UPSAMPLE");
+	using FPermutationDomain = TShaderPermutationDomain<FFastUpsample>;
 	using FParameters = FTGBloomUpsampleParameters;
 	DECLARE_GLOBAL_SHADER(FTGBloomUpsamplePS);
 	SHADER_USE_PARAMETER_STRUCT(FTGBloomUpsamplePS, FGlobalShader);
@@ -135,6 +204,7 @@ BEGIN_SHADER_PARAMETER_STRUCT(FTGCompositeParameters, )
 	SHADER_PARAMETER(float, BloomDispersion)
 	SHADER_PARAMETER_RDG_TEXTURE(Texture2D, DebugTexture)
 	SHADER_PARAMETER_SAMPLER(SamplerState, DebugSampler)
+	SHADER_PARAMETER_SAMPLER(SamplerState, DebugPointSampler)
 	SHADER_PARAMETER(int32, DebugStage)
 	SHADER_PARAMETER(float, BloomIntensity)
 	SHADER_PARAMETER(float, GlowSaturation)
@@ -144,6 +214,10 @@ END_SHADER_PARAMETER_STRUCT()
 class FTGCompositePS : public FGlobalShader
 {
 public:
+	class FUseAuxChannels : SHADER_PERMUTATION_BOOL("TG_USE_AUX_CHANNELS");
+	class FUseCinematicFx : SHADER_PERMUTATION_BOOL("TG_USE_CINEMATIC_FX");
+	class FUseDebugView : SHADER_PERMUTATION_BOOL("TG_USE_DEBUG_VIEW");
+	using FPermutationDomain = TShaderPermutationDomain<FUseAuxChannels, FUseCinematicFx, FUseDebugView>;
 	using FParameters = FTGCompositeParameters;
 	DECLARE_GLOBAL_SHADER(FTGCompositePS);
 	SHADER_USE_PARAMETER_STRUCT(FTGCompositePS, FGlobalShader);
@@ -267,15 +341,3 @@ public:
 	DECLARE_GLOBAL_SHADER(FTGSpeedLinesPS);
 	SHADER_USE_PARAMETER_STRUCT(FTGSpeedLinesPS, FGlobalShader);
 };
-
-// ---------------------------------------------------------------------------
-IMPLEMENT_GLOBAL_SHADER(FTGBrightPassPS, "/Plugin/TrueGlow/Private/TG_BrightPass.usf", "MainPS", SF_Pixel);
-IMPLEMENT_GLOBAL_SHADER(FTGBloomDownsamplePS, "/Plugin/TrueGlow/Private/TG_BloomDownsample.usf", "MainPS", SF_Pixel);
-IMPLEMENT_GLOBAL_SHADER(FTGBloomUpsamplePS, "/Plugin/TrueGlow/Private/TG_BloomUpsample.usf", "MainPS", SF_Pixel);
-IMPLEMENT_GLOBAL_SHADER(FTGStreakPS, "/Plugin/TrueGlow/Private/TG_Streak.usf", "MainPS", SF_Pixel);
-IMPLEMENT_GLOBAL_SHADER(FTGGlarePS, "/Plugin/TrueGlow/Private/TG_Glare.usf", "MainPS", SF_Pixel);
-IMPLEMENT_GLOBAL_SHADER(FTGFlarePS, "/Plugin/TrueGlow/Private/TG_Flare.usf", "MainPS", SF_Pixel);
-IMPLEMENT_GLOBAL_SHADER(FTGBokehShapePS, "/Plugin/TrueGlow/Private/TG_BokehShape.usf", "MainPS", SF_Pixel);
-IMPLEMENT_GLOBAL_SHADER(FTGGodRaysPS, "/Plugin/TrueGlow/Private/TG_GodRays.usf", "MainPS", SF_Pixel);
-IMPLEMENT_GLOBAL_SHADER(FTGSpeedLinesPS, "/Plugin/TrueGlow/Private/TG_SpeedLines.usf", "MainPS", SF_Pixel);
-IMPLEMENT_GLOBAL_SHADER(FTGCompositePS, "/Plugin/TrueGlow/Private/TG_Composite.usf", "MainPS", SF_Pixel);

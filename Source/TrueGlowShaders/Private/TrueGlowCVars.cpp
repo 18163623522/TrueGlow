@@ -17,7 +17,7 @@ TAutoConsoleVariable<int32> GCVarTGEnable(
 
 TAutoConsoleVariable<int32> GCVarTGDebugStage(
 	TEXT("tg.Debug.Stage"), 0,
-	TEXT("0=off. 1=Bright 2=Bloom 3=Streak 4=Flare 5=Glare 6=Combined glow — draws that stage's texture to screen."),
+	TEXT("0=off. 1=Bright 2=Bloom 3=Streak 4=Flare 5=Glare 6=CombinedGlow 7=SourceMask 8=SelectedBright(Nearest)."),
 	ECVF_Default);
 
 TAutoConsoleVariable<int32> GCVarTGTier(
@@ -45,6 +45,46 @@ TAutoConsoleVariable<float> GCVarTGFlareIntensity(
 	TEXT(">= 0 overrides FlareIntensity from settings."),
 	ECVF_Default);
 
+TAutoConsoleVariable<float> GCVarTGBloomMidStretchX(
+	TEXT("tg.Bloom.MidStretchX"), -1.0f,
+	TEXT("> 0 overrides MidHaloStretchX (anisotropic stretch on mid bloom levels L2..L3)."),
+	ECVF_Default);
+
+TAutoConsoleVariable<int32> GCVarTGSourceMode(
+	TEXT("tg.Source.Mode"), -1,
+	TEXT("0=Legacy full-screen, 1=SelectedLens (strict CustomDepth+Stencil). <0 uses settings."),
+	ECVF_Default);
+
+TAutoConsoleVariable<int32> GCVarTGSourceStencilId(
+	TEXT("tg.Source.StencilId"), -1,
+	TEXT("1..255 overrides SourceStencilId. <0 uses settings."),
+	ECVF_Default);
+
+TAutoConsoleVariable<int32> GCVarTGSourceMatchMode(
+	TEXT("tg.Source.MatchMode"), -1,
+	TEXT("0=ExactId, 1=Bitmask, 2=AnyNonZero. <0 uses settings."),
+	ECVF_Default);
+
+TAutoConsoleVariable<int32> GCVarTGSourceFilter(
+	TEXT("tg.Source.Filter"), -1,
+	TEXT("0=R1 StrictBlockAll4, 1=R1b StrictErode3x3, 2=B1 StencilOnly. <0 uses settings."),
+	ECVF_Default);
+
+TAutoConsoleVariable<float> GCVarTGSourceDepthBias(
+	TEXT("tg.Source.DepthBias"), -1.0f,
+	TEXT(">= 0 overrides SourceDepthBias (device Z tolerance, 0.0 = strict equality)."),
+	ECVF_Default);
+
+TAutoConsoleVariable<int32> GCVarTGSourceRequireJitterMatch(
+	TEXT("tg.Source.RequireJitterMatch"), -1,
+	TEXT("0=off, 1=fail-closed when TAA/TSR jitter mismatches CustomDepth. <0 uses settings."),
+	ECVF_Default);
+
+TAutoConsoleVariable<int32> GCVarTGFastPyramid(
+	TEXT("tg.Perf.FastPyramid"), -1,
+	TEXT("0=Full 13-tap/9-tap pyramid, 1=Fast 4-tap Tent + 5-tap coarse downsample. <0 uses settings."),
+	ECVF_Default);
+
 namespace TrueGlowCVars
 {
 	bool IsEnabled() { return GCVarTGEnable.GetValueOnGameThread() != 0; }
@@ -55,6 +95,14 @@ namespace TrueGlowCVars
 	float BloomThresholdOverride() { return GCVarTGBloomThreshold.GetValueOnGameThread(); }
 	int32 BloomLevelsOverride() { return GCVarTGBloomLevels.GetValueOnGameThread(); }
 	float FlareIntensityOverride() { return GCVarTGFlareIntensity.GetValueOnGameThread(); }
+	float BloomMidStretchXOverride() { return GCVarTGBloomMidStretchX.GetValueOnGameThread(); }
+	int32 SourceModeOverride() { return GCVarTGSourceMode.GetValueOnGameThread(); }
+	int32 SourceStencilIdOverride() { return GCVarTGSourceStencilId.GetValueOnGameThread(); }
+	int32 SourceMatchModeOverride() { return GCVarTGSourceMatchMode.GetValueOnGameThread(); }
+	int32 SourceFilterModeOverride() { return GCVarTGSourceFilter.GetValueOnGameThread(); }
+	float SourceDepthBiasOverride() { return GCVarTGSourceDepthBias.GetValueOnGameThread(); }
+	int32 SourceRequireJitterMatchOverride() { return GCVarTGSourceRequireJitterMatch.GetValueOnGameThread(); }
+	int32 FastPyramidOverride() { return GCVarTGFastPyramid.GetValueOnGameThread(); }
 }
 
 // ---------------------------------------------------------------------------

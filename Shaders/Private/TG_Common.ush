@@ -62,6 +62,17 @@ float4 TGTent9(Texture2D Tex, SamplerState Samp, float2 UV, float2 Texel)
 	        C02 + 2.0 * C12 + C22) / 16.0;
 }
 
+// 4-tap 双线性等价 Tent（硬件双线性自动完成 2x2 加权，纹理采样数从 9 降到 4）
+float4 TGTent4(Texture2D Tex, SamplerState Samp, float2 UV, float2 Texel)
+{
+	const float2 Half = Texel * 0.5;
+	float4 C0 = Texture2DSampleLevel(Tex, Samp, UV + float2(-Half.x, -Half.y), 0);
+	float4 C1 = Texture2DSampleLevel(Tex, Samp, UV + float2( Half.x, -Half.y), 0);
+	float4 C2 = Texture2DSampleLevel(Tex, Samp, UV + float2(-Half.x,  Half.y), 0);
+	float4 C3 = Texture2DSampleLevel(Tex, Samp, UV + float2( Half.x,  Half.y), 0);
+	return (C0 + C1 + C2 + C3) * 0.25;
+}
+
 // NaN/Inf 清洗 + HDR 上限裁切（极端亮像素会把整条链染成坏值）
 float3 TGSanitize(float3 Color)
 {

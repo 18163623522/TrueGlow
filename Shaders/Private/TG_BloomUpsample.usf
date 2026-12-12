@@ -1,12 +1,16 @@
 // Copyright pengxiwei. All Rights Reserved.
 
-// S2b 金字塔升采样合并：9-tap tent、紧半径（1.0 texel）、逐层双色温渐层。
-// Out = High(UV) + Tent9(Low) * Tint * Weight
+// S2b 金字塔升采样合并：TG_FAST_UPSAMPLE=1 用 4-tap 双线性 Tent，=0 用 9-tap Tent。
+// Out = High(UV) + Tent(Low) * Tint * Weight
 // Tint = lerp(InnerTint, OuterTint, 层级 t)——粗级（外晕）偏冷、细级（亮芯）保原色。
 
 #include "/Engine/Private/Common.ush"
 #include "/Engine/Private/ScreenPass.ush"
 #include "/Plugin/TrueGlow/Private/TG_Common.ush"
+
+#ifndef TG_FAST_UPSAMPLE
+#define TG_FAST_UPSAMPLE 0
+#endif
 
 Texture2D InputTexture;   // 粗级（低分辨率）
 SamplerState InputSampler;
@@ -19,14 +23,20 @@ SCREEN_PASS_TEXTURE_VIEWPORT(Output)
 
 float4 Tint;
 float Weight;
+float2 SampleScale;
 
 void MainPS(float4 SvPosition : SV_POSITION, out float4 OutColor : SV_Target0)
 {
 	const float2 UV = SvPosition.xy * Output_ExtentInverse;
 	const float2 InUV = clamp(UV, Input_UVViewportBilinearMin, Input_UVViewportBilinearMax);
+	const float2 Step = Input_ExtentInverse * SampleScale;
 
 	const float4 High = Texture2DSampleLevel(HighTexture, HighSampler, UV, 0);
-	const float4 Low = TGTent9(InputTexture, InputSampler, InUV, Input_ExtentInverse);
+#if TG_FAST_UPSAMPLE
+	const float4 Low = TGTent4(InputTexture, InputSampler, InUV, Step);
+#else
+	const float4 Low = TGTent9(InputTexture, InputSampler, InUV, Step);
+#endif
 
 	OutColor = High + Low * Tint * Weight;
 }

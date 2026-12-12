@@ -1,7 +1,7 @@
 {
 	"FileVersion": 3,
-	"Version": 20,
-	"VersionName": "2.0.0",
+	"Version": 21,
+	"VersionName": "2.1.0",
 	"FriendlyName": "TrueGlow v2",
 	"Description": "WuWa-grade glow: bloom pyramid / anamorphic streak / light-driven flare / glare, injected before tonemap (UE 5.7/5.8, no engine modification). P0: zero-crash.",
 	"Category": "Rendering",

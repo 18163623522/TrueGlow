@@ -25,6 +25,18 @@ struct FTrueGlowParams
 	bool bEnabled = true;
 	bool bAllowSceneCapture = false;
 
+	// ---- S1 严格筛源（R4-B2：默认 Legacy 保持不变，SelectedLens 按 CustomDepth+Stencil 严格筛选）----
+	int32 SourceMode = 0;                // 0=Legacy 全屏, 1=SelectedLens 严格筛源
+	int32 SourceStencilId = 200;         // 目标 CustomStencil ID（1..255）
+	int32 SourceStencilMatchMode = 0;    // 0=ExactId, 1=Bitmask, 2=AnyNonZero
+	int32 SourceFilterMode = 0;          // 0=R1 StrictBlockAll4, 1=R1b StrictErode3x3, 2=B1 StencilOnly
+	float SourceDepthBias = 0.0f;        // 设备 Z 容差（默认 0.0 = 严格相等）
+	bool bRequireCustomDepthJitterMatch = true; // 时域抗锯齿启用时要求 r.CustomDepthTemporalAAJitter != 0
+
+	// ---- 性能与中晕形状（R4-B3）----
+	bool bFastPyramid = true;            // 4-tap 双线性 Tent 升采样 + L2..L5 5-tap 降采样
+	float MidHaloStretchX = 1.0f;        // 仅中距离金字塔级（L2..L3）横向拉伸倍率（1.0=不拉伸）
+
 	// ---- S2 泛光 ----
 	bool bBloomEnabled = true;
 	float BloomIntensity = 1.1f;
