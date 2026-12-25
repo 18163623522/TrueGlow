@@ -2,8 +2,9 @@
 
 #include "TrueGlowSettings.h"
 #include "TrueGlowShaderBridge.h"
-#include "TrueGlowLightCollector.h"
 #include "TrueGlowPerfGovernor.h"
+#include "TrueGlowLightCollector.h"
+#include "TrueGlowCVars.h"
 #include "TrueGlowPresets.h"
 
 #include "HAL/IConsoleManager.h"
@@ -16,7 +17,7 @@ DEFINE_LOG_CATEGORY_STATIC(LogTrueGlowMain, Log, All);
 /**
  * TrueGlow v2 主模块（Default 相位）：注册 Settings provider，
  * 渲染线程扩展每帧经桥读最新参数（改面板即生效）。
- * M3 起挂光源收集器 Tick；M4 起挂性能管家。
+ * 仅在需要光源时从游戏线程的参数快照刷新灯光。
  */
 class FTrueGlowModule : public IModuleInterface
 {
@@ -25,25 +26,19 @@ public:
 	{
 		FTrueGlowShaderBridge::SetParamsProvider([]()
 		{
-			return UTrueGlowSettings::Get()->BuildParams();
+			FTrueGlowParams Params = UTrueGlowSettings::Get()->BuildParams();
+			if (Params.NeedsSceneLights() && TrueGlowCVars::IsEnabled())
+			{
+				FTrueGlowLightCollector::Tick();
+				Params.Lights = FTrueGlowLightCollector::Get().GetCollectedLights();
+			}
+			return Params;
 		});
 
-		// 接管引擎泛光：记录原值，插件卸载时还原
-		IConsoleVariable* EngineBloom = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Bloom.Enable"));
-		if (EngineBloom)
-		{
-			SavedEngineBloom = EngineBloom->GetInt();
-			if (UTrueGlowSettings::Get()->bEnabled && UTrueGlowSettings::Get()->bTakeOverEngineBloom)
-			{
-				EngineBloom->Set(0);
-			}
-		}
-
 		TickerHandle = FTSTicker::GetCoreTicker().AddTicker(
-			TEXT("TrueGlowLightCollector"), 0.0f,
+			TEXT("TrueGlowPerfGovernor"), 0.0f,
 			[](float DeltaTime)
 			{
-				FTrueGlowLightCollector::Tick(DeltaTime);
 				FTrueGlowPerfGovernor::Tick(DeltaTime);
 				return true;
 			});
@@ -53,12 +48,6 @@ public:
 
 	virtual void ShutdownModule() override
 	{
-		// 还原引擎泛光开关
-		if (IConsoleVariable* EngineBloom = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Bloom.Enable")))
-		{
-			EngineBloom->Set(SavedEngineBloom);
-		}
-
 		if (TickerHandle.IsValid())
 		{
 			FTSTicker::GetCoreTicker().RemoveTicker(TickerHandle);
@@ -69,7 +58,6 @@ public:
 
 private:
 	FTSTicker::FDelegateHandle TickerHandle;
-	int32 SavedEngineBloom = 1;
 };
 
 // 控制台：应用预设
@@ -83,10 +71,6 @@ static FAutoConsoleCommand GTGApplyPreset(
 			UTrueGlowSettings* S = UTrueGlowSettings::Get();
 			if (TrueGlowPresets::ApplyByName(Args[0], *S))
 			{
-				const UEnum* Enum = StaticEnum<ETrueGlowPreset>();
-				const FString Name = Enum ? Enum->GetNameStringByValue(int64(Enum->GetValueByNameString(Args[0]))) : FString();
-				S->Preset = Enum && Enum->GetValueByNameString(Args[0]) != INDEX_NONE
-					? static_cast<ETrueGlowPreset>(Enum->GetValueByNameString(Args[0])) : ETrueGlowPreset::Custom;
 				S->SaveConfig();
 				UE_LOG(LogTrueGlowMain, Log, TEXT("TrueGlow preset '%s' applied."), *Args[0]);
 				return;
@@ -106,7 +90,7 @@ static FAutoConsoleCommand GTGStatus(
 		const auto* CVarCDJitter = IConsoleManager::Get().FindConsoleVariable(TEXT("r.CustomDepthTemporalAAJitter"));
 		const int32 CD = CVarCD ? CVarCD->GetInt() : -1;
 		const int32 CDJitter = CVarCDJitter ? CVarCDJitter->GetInt() : -1;
-		const bool bReady = (P.SourceMode == 0) || (CD == 3 && (!P.bRequireCustomDepthJitterMatch || CDJitter != 0));
+		const bool bReady = (P.SourceMode == 0) || (CD == 3 && (!P.RequiresDepthJitter() || CDJitter != 0));
 		UE_LOG(LogTrueGlowMain, Log,
 			TEXT("TrueGlow v2 Status: Enabled=%d SourceMode=%d(%s) StencilId=%d MatchMode=%d Filter=%d DepthBias=%.6f FastPyramid=%d Tier=%d r.CustomDepth=%d r.CustomDepthTemporalAAJitter=%d Ready=%d"),
 			P.bEnabled ? 1 : 0,

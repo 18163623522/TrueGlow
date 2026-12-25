@@ -2,294 +2,210 @@
 
 #include "TrueGlowPanel.h"
 
-#include "TrueGlowSettings.h"
-#include "TrueGlowPresets.h"
+#include "TrueGlowCVars.h"
 #include "TrueGlowPerfGovernor.h"
+#include "TrueGlowPresets.h"
+#include "TrueGlowSettings.h"
 
-#include "DetailCategoryBuilder.h"
 #include "DetailsViewArgs.h"
+#include "Framework/MultiBox/MultiBoxBuilder.h"
+#include "HAL/IConsoleManager.h"
 #include "IDetailsView.h"
 #include "Modules/ModuleManager.h"
+#include "PropertyEditorDelegates.h"
 #include "PropertyEditorModule.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SCheckBox.h"
-#include "Widgets/Input/SComboBox.h"
-#include "Widgets/Layout/SScrollBox.h"
+#include "Widgets/Input/SComboButton.h"
+#include "Widgets/Input/SSegmentedControl.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/Text/STextBlock.h"
-#include "HAL/IConsoleManager.h"
 
 #define LOCTEXT_NAMESPACE "TrueGlowPanel"
 
 void STrueGlowPanel::Construct(const FArguments& InArgs)
 {
-	PresetOptions =
+	FDetailsViewArgs Args;
+	Args.bHideSelectionTip = true;
+	Args.bShowOptions = false;
+	Args.bAllowFavoriteSystem = false;
+	Args.bShowObjectLabel = false;
+	Args.bUpdatesFromSelection = false;
+	Args.ColumnWidth = 0.55f;
+
+	auto& PropertyModule = FModuleManager::LoadModuleChecked<FPropertyEditorModule>("PropertyEditor");
+	DetailsView = PropertyModule.CreateDetailView(Args);
+	DetailsView->SetIsPropertyVisibleDelegate(FIsPropertyVisible::CreateSPLambda(AsShared(), [this](const FPropertyAndParent& Field)
 	{
-		MakeShared<FString>(TEXT("WuWa 鸣潮")),
-		MakeShared<FString>(TEXT("Neon 夜景霓虹")),
-		MakeShared<FString>(TEXT("Combat 战斗能量")),
-		MakeShared<FString>(TEXT("Soft 柔和")),
-		MakeShared<FString>(TEXT("Custom 自定义")),
-	};
-	CurrentPreset = PresetOptions[0];
-
-	FPropertyEditorModule& PropertyModule =
-		FModuleManager::LoadModuleChecked<FPropertyEditorModule>("PropertyEditor");
-
-	FDetailsViewArgs DetailsArgs;
-	DetailsArgs.bHideSelectionTip = true;
-	DetailsArgs.bShowOptions = false;
-	DetailsArgs.bAllowSearch = true;
-	DetailsArgs.bShowObjectLabel = false;
-	DetailsArgs.bUpdatesFromSelection = false;
-
-	DetailsView = PropertyModule.CreateDetailView(DetailsArgs);
+		const FProperty& Root = Field.ParentProperties.IsEmpty() ? Field.Property : *Field.ParentProperties.Last();
+		const FName Name = Root.GetFName();
+		return Name != GET_MEMBER_NAME_CHECKED(UTrueGlowSettings, bEnabled)
+			&& Name != GET_MEMBER_NAME_CHECKED(UTrueGlowSettings, Preset)
+			&& Root.HasMetaData(TEXT("TrueGlowQuick")) != bAdvanced;
+	}));
+	DetailsView->HideFilterArea(true);
 	DetailsView->SetObject(UTrueGlowSettings::Get());
+	DetailsView->OnFinishedChangingProperties().AddSPLambda(this, [this](const FPropertyChangedEvent&)
+	{
+		RefreshStatus();
+	});
 
 	ChildSlot
 	[
 		SNew(SVerticalBox)
-
-		+ SVerticalBox::Slot()
-		.AutoHeight()
-		.Padding(6)
-		[
-			MakePresetRow()
-		]
-
-		+ SVerticalBox::Slot()
-		.AutoHeight()
-		.Padding(6, 0, 6, 4)
-		[
-			SNew(SButton)
-			.Text(LOCTEXT("HoldCompare", "按住临时关闭（对比效果）"))
-			.HAlign(HAlign_Center)
-			.OnPressed(FSimpleDelegate::CreateLambda([]()
-			{
-				if (IConsoleVariable* CVar = IConsoleManager::Get().FindConsoleVariable(TEXT("tg.Enable")))
-				{
-					CVar->Set(0);
-				}
-			}))
-			.OnReleased(FSimpleDelegate::CreateLambda([]()
-			{
-				if (IConsoleVariable* CVar = IConsoleManager::Get().FindConsoleVariable(TEXT("tg.Enable")))
-				{
-					CVar->Set(1);
-				}
-			}))
-		]
-
-		+ SVerticalBox::Slot()
-		.AutoHeight()
-		.Padding(6, 0, 6, 4)
+		+ SVerticalBox::Slot().AutoHeight().Padding(8, 8, 8, 6)
 		[
 			SNew(SHorizontalBox)
-			+ SHorizontalBox::Slot()
-			.FillWidth(1.0f)
-			.VAlign(VAlign_Center)
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 			[
-				SAssignNew(SourceStatusTextBlock, STextBlock)
-				.Text(LOCTEXT("SourceInit", "筛源: ..."))
+				SNew(SCheckBox)
+				.IsChecked_Lambda([]()
+				{
+					return UTrueGlowSettings::Get()->bEnabled ? ECheckBoxState::Checked : ECheckBoxState::Unchecked;
+				})
+				.OnCheckStateChanged_Lambda([](ECheckBoxState State)
+				{
+					auto* S = UTrueGlowSettings::Get();
+					S->bEnabled = State == ECheckBoxState::Checked;
+					S->SaveConfig();
+				})
+				[
+					SNew(STextBlock).Text(LOCTEXT("Enable", "启用"))
+				]
 			]
-			+ SHorizontalBox::Slot()
-			.AutoWidth()
-			.VAlign(VAlign_Center)
+			+ SHorizontalBox::Slot().FillWidth(1).Padding(10, 0)
+			[
+				SNew(SComboButton)
+				.OnGetMenuContent(this, &STrueGlowPanel::MakePresetMenu)
+				.ToolTipText(LOCTEXT("PresetTip", "切换预设会保留辉光范围、光条方向和附加效果。"))
+				.ButtonContent()
+				[
+					SNew(STextBlock).Text_Lambda([]()
+					{
+						return StaticEnum<ETrueGlowPreset>()->GetDisplayNameTextByValue(int64(UTrueGlowSettings::Get()->Preset));
+					})
+				]
+			]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+			[
+				SAssignNew(CompareButton, SButton)
+				.Text(LOCTEXT("Compare", "按住对比"))
+				.ToolTipText(LOCTEXT("CompareTip", "按住查看关闭 TrueGlow 的画面，松开恢复。"))
+			]
+		]
+		+ SVerticalBox::Slot().AutoHeight().Padding(8, 0, 8, 6)
+		[
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().FillWidth(1)
+			[
+				SNew(SSegmentedControl<bool>)
+				.Value_Lambda([this]() { return bAdvanced; })
+				.OnValueChanged(this, &STrueGlowPanel::SetAdvanced)
+				+ SSegmentedControl<bool>::Slot(false).Text(LOCTEXT("Quick", "常用"))
+				+ SSegmentedControl<bool>::Slot(true).Text(LOCTEXT("Advanced", "高级"))
+			]
+			+ SHorizontalBox::Slot().AutoWidth().Padding(12, 0, 0, 0).VAlign(VAlign_Center)
+			[
+				SAssignNew(TierTextBlock, STextBlock)
+			]
+		]
+		+ SVerticalBox::Slot().AutoHeight().Padding(8, 0)
+		[
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center)
+			[
+				SAssignNew(SourceStatusTextBlock, STextBlock).AutoWrapText(true)
+			]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 			[
 				SAssignNew(FixCustomDepthButton, SButton)
-				.Text(LOCTEXT("FixCustomDepth", "启用 CustomDepth+Stencil (r.CustomDepth=3)"))
-				.Visibility(EVisibility::Collapsed)
+				.Text(LOCTEXT("FixDepth", "本次启用"))
+				.ToolTipText(LOCTEXT("FixTip", "为当前会话启用自定义深度和模板，按需同步 TAA 抖动。"))
 				.OnClicked_Lambda([this]()
 				{
-					if (IConsoleVariable* CVarCD = IConsoleManager::Get().FindConsoleVariable(TEXT("r.CustomDepth")))
+					if (auto* Depth = IConsoleManager::Get().FindConsoleVariable(TEXT("r.CustomDepth")))
 					{
-						CVarCD->Set(3, ECVF_SetByConsole);
+						Depth->Set(3, ECVF_SetByConsole);
 					}
-					if (IConsoleVariable* CVarJitter = IConsoleManager::Get().FindConsoleVariable(TEXT("r.CustomDepthTemporalAAJitter")))
+					if (UTrueGlowSettings::Get()->BuildParams().RequiresDepthJitter())
 					{
-						CVarJitter->Set(1, ECVF_SetByConsole);
+						if (auto* Jitter = IConsoleManager::Get().FindConsoleVariable(TEXT("r.CustomDepthTemporalAAJitter")))
+						{
+							Jitter->Set(1, ECVF_SetByConsole);
+						}
 					}
-					RefreshTierStatus();
+					RefreshStatus();
 					return FReply::Handled();
 				})
 			]
 		]
-
-		+ SVerticalBox::Slot()
-		.FillHeight(1.0f)
-		.Padding(4)
+		+ SVerticalBox::Slot().FillHeight(1).Padding(4)
 		[
-			SNew(SScrollBox)
-			+ SScrollBox::Slot()
-			[
-				DetailsView.ToSharedRef()
-			]
+			DetailsView.ToSharedRef()
 		]
 	];
 
-	// 档位状态 0.5s 刷新
-	RegisterActiveTimer(0.5f, FWidgetActiveTimerDelegate::CreateLambda(
-		[this](double, float) -> EActiveTimerReturnType
-		{
-			RefreshTierStatus();
-			return EActiveTimerReturnType::Continue;
-		}));
-	RefreshTierStatus();
+	UTrueGlowSettings::Get()->PreviewBypass.Bind(CompareButton.ToSharedRef(), &SButton::IsPressed);
+	RegisterActiveTimer(0.5f, FWidgetActiveTimerDelegate::CreateLambda([this](double, float)
+	{
+		RefreshStatus();
+		return EActiveTimerReturnType::Continue;
+	}));
+	RefreshStatus();
 }
 
-TSharedRef<SWidget> STrueGlowPanel::MakePresetRow()
+TSharedRef<SWidget> STrueGlowPanel::MakePresetMenu()
 {
-	return SNew(SHorizontalBox)
-
-		+ SHorizontalBox::Slot()
-		.AutoWidth()
-		.VAlign(VAlign_Center)
-		[
-			SNew(STextBlock)
-			.Text(LOCTEXT("Title", "TrueGlow v2"))
-			.Font(FCoreStyle::GetDefaultFontStyle("Bold", 12))
-		]
-
-		+ SHorizontalBox::Slot()
-		.FillWidth(1.0f)
-		.Padding(12, 0)
-		[
-			SAssignNew(PresetCombo, SComboBox<TSharedPtr<FString>>)
-			.OptionsSource(&PresetOptions)
-			.OnGenerateWidget(this, &STrueGlowPanel::OnGeneratePresetCombo)
-			.OnSelectionChanged(this, &STrueGlowPanel::OnPresetSelected)
-			[
-				SNew(STextBlock)
-				.Text_Lambda([this]()
-				{
-					return FText::FromString(CurrentPreset.IsValid() ? *CurrentPreset : FString(TEXT("选择预设")));
-				})
-			]
-		]
-
-		+ SHorizontalBox::Slot()
-		.AutoWidth()
-		.VAlign(VAlign_Center)
-		.Padding(0, 0, 12, 0)
-		[
-			SAssignNew(TierTextBlock, STextBlock)
-			.Text(LOCTEXT("TierInit", "档位: ..."))
-		]
-
-		+ SHorizontalBox::Slot()
-		.AutoWidth()
-		.VAlign(VAlign_Center)
-		[
-			SNew(SCheckBox)
-			.IsChecked_Lambda([]()
+	FMenuBuilder Menu(true, nullptr);
+	const UEnum* Enum = StaticEnum<ETrueGlowPreset>();
+	for (const auto Preset : { ETrueGlowPreset::WuWa, ETrueGlowPreset::Neon, ETrueGlowPreset::Combat,
+		ETrueGlowPreset::Soft, ETrueGlowPreset::Custom })
+	{
+		Menu.AddMenuEntry(Enum->GetDisplayNameTextByValue(int64(Preset)), FText::GetEmpty(), FSlateIcon(),
+			FUIAction(FExecuteAction::CreateSPLambda(AsShared(), [this, Preset]()
 			{
-				return UTrueGlowSettings::Get()->bEnabled ? ECheckBoxState::Checked : ECheckBoxState::Unchecked;
-			})
-			.OnCheckStateChanged_Lambda([](ECheckBoxState NewState)
-			{
-				UTrueGlowSettings* S = UTrueGlowSettings::Get();
-				S->bEnabled = (NewState == ECheckBoxState::Checked);
+				auto* S = UTrueGlowSettings::Get();
+				TrueGlowPresets::ApplyByName(StaticEnum<ETrueGlowPreset>()->GetNameStringByValue(int64(Preset)), *S);
 				S->SaveConfig();
-			})
-			[
-				SNew(STextBlock).Text(LOCTEXT("Enable", "启用"))
-			]
-		];
+				DetailsView->ForceRefresh();
+			}), FCanExecuteAction(), FIsActionChecked::CreateLambda([Preset]()
+			{
+				return UTrueGlowSettings::Get()->Preset == Preset;
+			})), NAME_None, EUserInterfaceActionType::RadioButton);
+	}
+	return Menu.MakeWidget();
 }
 
-TSharedRef<SWidget> STrueGlowPanel::OnGeneratePresetCombo(TSharedPtr<FString> Item) const
+void STrueGlowPanel::SetAdvanced(bool bShowAdvanced)
 {
-	return SNew(STextBlock).Text(FText::FromString(*Item));
+	bAdvanced = bShowAdvanced;
+	DetailsView->ClearSearch();
+	DetailsView->HideFilterArea(!bAdvanced);
+	DetailsView->ForceRefresh();
 }
 
-void STrueGlowPanel::OnPresetSelected(TSharedPtr<FString> Item, ESelectInfo::Type SelectInfo)
+void STrueGlowPanel::RefreshStatus()
 {
-	if (!Item.IsValid())
-	{
-		return;
-	}
-	CurrentPreset = Item;
+	static const TCHAR* Names[] = { TEXT("Minimal"), TEXT("Fast"), TEXT("Medium"), TEXT("High"), TEXT("Ultra") };
+	const auto Tier = FTrueGlowPerfGovernor::GetCurrentTier();
+	TierTextBlock->SetText(TrueGlowCVars::IsEnabled()
+		? FText::FromString(FString::Printf(TEXT("画质  %s"), Names[int32(Tier)]))
+		: LOCTEXT("ConsoleOff", "控制台已禁用"));
+	TierTextBlock->SetToolTipText(FText::FromString(FTrueGlowPerfGovernor::GetLastReason()));
 
-	// 解析前缀（"WuWa 鸣潮" → "WuWa"）
-	const int32 SpaceIdx = Item->Find(TEXT(" "));
-	const FString Key = SpaceIdx > 0 ? Item->Left(SpaceIdx) : *Item;
-	if (Key == TEXT("Custom"))
+	const FTrueGlowParams P = UTrueGlowSettings::Get()->BuildParams();
+	const bool bSelected = P.SourceMode == int32(ETrueGlowSourceMode::SelectedLens);
+	SourceStatusTextBlock->SetVisibility(bSelected ? EVisibility::Visible : EVisibility::Collapsed);
+	FixCustomDepthButton->SetVisibility(EVisibility::Collapsed);
+	if (bSelected)
 	{
-		RefreshDetails();
-		return;
-	}
-
-	UTrueGlowSettings* S = UTrueGlowSettings::Get();
-	if (TrueGlowPresets::ApplyByName(Key, *S))
-	{
-		const UEnum* Enum = StaticEnum<ETrueGlowPreset>();
-		if (Enum)
-		{
-			const int32 Value = Enum->GetValueByNameString(Key);
-			if (Value != INDEX_NONE)
-			{
-				S->Preset = static_cast<ETrueGlowPreset>(Value);
-			}
-		}
-		S->SaveConfig();
-	}
-	RefreshDetails();
-}
-
-void STrueGlowPanel::RefreshTierStatus()
-{
-	if (TierTextBlock.IsValid())
-	{
-		const ETGTier Tier = FTrueGlowPerfGovernor::GetCurrentTier();
-		static const TCHAR* Names[] = { TEXT("Minimal"), TEXT("Fast"), TEXT("Medium"), TEXT("High"), TEXT("Ultra") };
-		TierTextBlock->SetText(FText::FromString(
-			FString::Printf(TEXT("档位: %s（%s）"), Names[int32(Tier)], *FTrueGlowPerfGovernor::GetLastReason())));
-	}
-
-	if (SourceStatusTextBlock.IsValid())
-	{
-		const UTrueGlowSettings* S = UTrueGlowSettings::Get();
-		const auto* CVarCD = IConsoleManager::Get().FindConsoleVariable(TEXT("r.CustomDepth"));
-		const auto* CVarJitter = IConsoleManager::Get().FindConsoleVariable(TEXT("r.CustomDepthTemporalAAJitter"));
-		const int32 CD = CVarCD ? CVarCD->GetInt() : 0;
-		const int32 Jitter = CVarJitter ? CVarJitter->GetInt() : 1;
-
-		if (S->SourceMode == ETrueGlowSourceMode::SelectedLens)
-		{
-			const bool bNeedFix = (CD != 3) || (S->bRequireCustomDepthJitterMatch && Jitter == 0);
-			if (bNeedFix)
-			{
-				SourceStatusTextBlock->SetText(FText::FromString(FString::Printf(
-					TEXT("筛源: SelectedLens (Stencil=%d) — 警告: r.CustomDepth=%d, Jitter=%d（已严闭零辉光）"),
-					S->SourceStencilId, CD, Jitter)));
-			}
-			else
-			{
-				SourceStatusTextBlock->SetText(FText::FromString(FString::Printf(
-					TEXT("筛源: SelectedLens 严格模式 (Stencil=%d, Bias=%.4g) — 就绪"),
-					S->SourceStencilId, S->SourceDepthBias)));
-			}
-			if (FixCustomDepthButton.IsValid())
-			{
-				FixCustomDepthButton->SetVisibility(bNeedFix ? EVisibility::Visible : EVisibility::Collapsed);
-			}
-		}
-		else
-		{
-			SourceStatusTextBlock->SetText(LOCTEXT("SourceLegacy", "筛源: Legacy 全屏模式"));
-			if (FixCustomDepthButton.IsValid())
-			{
-				FixCustomDepthButton->SetVisibility(EVisibility::Collapsed);
-			}
-		}
-	}
-}
-
-void STrueGlowPanel::RefreshDetails()
-{
-	if (DetailsView.IsValid())
-	{
-		DetailsView->SetObject(UTrueGlowSettings::Get(), true);
+		const auto* Depth = IConsoleManager::Get().FindConsoleVariable(TEXT("r.CustomDepth"));
+		const auto* Jitter = IConsoleManager::Get().FindConsoleVariable(TEXT("r.CustomDepthTemporalAAJitter"));
+		const bool bNeedFix = !Depth || Depth->GetInt() != 3 || (P.RequiresDepthJitter() && Jitter && !Jitter->GetInt());
+		SourceStatusTextBlock->SetText(bNeedFix
+			? LOCTEXT("DepthHint", "请启用自定义深度与模板。")
+			: LOCTEXT("StencilHint", "在目标物体上启用“渲染自定义深度通道”，并设置匹配的模板值。"));
+		FixCustomDepthButton->SetVisibility(bNeedFix ? EVisibility::Visible : EVisibility::Collapsed);
 	}
 }
 

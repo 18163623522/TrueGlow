@@ -107,10 +107,41 @@ TSharedRef<FTrueGlowViewExtension, ESPMode::ThreadSafe> FTrueGlowViewExtension::
 	return FSceneViewExtensions::NewExtension<FTrueGlowViewExtension>();
 }
 
-void FTrueGlowViewExtension::BeginRenderViewFamily(FSceneViewFamily& InViewFamily)
+static bool CanRenderTrueGlow(const FSceneView& View, const FTrueGlowParams& P, FIntPoint Size)
 {
+	if (!P.bEnabled || Size.X < 256 || Size.Y < 256 || View.bIsReflectionCapture ||
+		(View.bIsSceneCapture && !P.bAllowSceneCapture))
+	{
+		return false;
+	}
+
+	if (View.Family && View.Family->Scene)
+	{
+		if (const UWorld* World = View.Family->Scene->GetWorld())
+		{
+			const EWorldType::Type Type = World->WorldType;
+			if (Type != EWorldType::Editor && Type != EWorldType::Game && Type != EWorldType::PIE)
+			{
+				return false;
+			}
+		}
+	}
+
+	return P.bBloomEnabled || P.bStreakEnabled || P.bGlareEnabled || P.bFlareEnabled ||
+		P.bGodRays || P.bSpeedLines || P.FilmSoftIntensity > 0.001f;
+}
+
+void FTrueGlowViewExtension::SetupView(FSceneViewFamily& InViewFamily, FSceneView& InView)
+{
+	FTrueGlowParams Snapshot = FTrueGlowShaderBridge::GetParamsSnapshot();
+	// UE 5.7 的原生泛光由视图最终设置控制。只在参与合成的视图中接管，避免写全局 CVar。
+	if (Snapshot.bTakeOverEngineBloom && CanRenderTrueGlow(InView, Snapshot, InView.UnscaledViewRect.Size()))
+	{
+		InView.FinalPostProcessSettings.BloomIntensity = 0.0f;
+	}
+
 	FScopeLock Lock(&ParamsCS);
-	Params = FTrueGlowShaderBridge::GetParamsSnapshot();
+	Params = MoveTemp(Snapshot);
 }
 
 bool FTrueGlowViewExtension::IsActiveThisFrame_Internal(const FSceneViewExtensionContext& Context) const
@@ -153,43 +184,8 @@ FScreenPassTexture FTrueGlowViewExtension::AfterMotionBlur_RenderThread(
 		P = Params;
 	}
 
-	if (!P.bEnabled)
-	{
-		return SceneColor;
-	}
-
-	const bool bSkipSceneCapture = View.bIsSceneCapture && !P.bAllowSceneCapture;
-	if (bSkipSceneCapture)
-	{
-		return SceneColor;
-	}
-
-	if (View.bIsReflectionCapture)
-	{
-		return SceneColor;
-	}
-
-	if (View.Family && View.Family->Scene)
-	{
-		if (const UWorld* World = View.Family->Scene->GetWorld())
-		{
-			const EWorldType::Type WorldType = World->WorldType;
-			if (WorldType != EWorldType::Editor && WorldType != EWorldType::Game && WorldType != EWorldType::PIE)
-			{
-				return SceneColor;
-			}
-		}
-	}
-
 	const FIntPoint FullSize = SceneColor.ViewRect.Size();
-	if (FullSize.X < 256 || FullSize.Y < 256)
-	{
-		return SceneColor;
-	}
-
-	// 逐段判断：所有段全关 = 直通零开销
-	if (!P.bBloomEnabled && !P.bStreakEnabled && !P.bGlareEnabled && !P.bFlareEnabled &&
-		!P.bGodRays && !P.bSpeedLines && P.FilmSoftIntensity <= 0.001f)
+	if (!CanRenderTrueGlow(View, P, FullSize))
 	{
 		return SceneColor;
 	}
@@ -227,8 +223,7 @@ FScreenPassTexture FTrueGlowViewExtension::AfterMotionBlur_RenderThread(
 
 		const bool bTemporalAA = (View.AntiAliasingMethod == AAM_TemporalAA || View.AntiAliasingMethod == AAM_TSR);
 		const bool bJitterMismatch =
-			(SelectFilter != 2) &&
-			P.bRequireCustomDepthJitterMatch &&
+			P.RequiresDepthJitter() &&
 			bTemporalAA &&
 			(CustomDepthJitter == 0);
 
@@ -501,24 +496,26 @@ FScreenPassTexture FTrueGlowViewExtension::AfterMotionBlur_RenderThread(
 		// 电影柔光源：按半径取对应粗级的层
 		if (P.FilmSoftIntensity > 0.001f)
 		{
-			const int32 SoftLevel = FMath::Clamp(FMath::RoundToInt(P.FilmSoftRadius / 4.0f), 1, EffectiveLevels - 1);
+			const int32 SoftLevel = EffectiveLevels == 1 ? 0 : FMath::Clamp(FMath::RoundToInt(P.FilmSoftRadius / 4.0f), 1, EffectiveLevels - 1);
 			FilmSoftTexture = LevelTextures[SoftLevel];
 		}
 	}
 
 	// ------------------------------------------------------------------
-	// S3 横向光条 + S5 星芒（共用 1/4 分辨率基底；若金字塔已生成 L1 则直接复用）
+	// S3 光条 + S5 星芒（共用 1/4 分辨率基底；若金字塔已生成 L1 则直接复用）
 	FRDGTextureRef StreakResult = BlackDummy;
 	FRDGTextureRef GlareResult = BlackDummy;
 	FRDGTextureRef FlareResult = BlackDummy;
 	FRDGTextureRef GodRaysResult = BlackDummy;
 	FRDGTextureRef SpeedLinesResult = BlackDummy;
+	const bool bNeedStreak = P.bStreakEnabled && (P.StreakIntensity > 0.0001f || DebugStage == 3);
+	const bool bNeedSpeedLines = P.bSpeedLines && P.SpeedLinesIntensity > 0.001f;
 	const bool bNeedQuarter =
-		(P.bStreakEnabled && P.StreakIntensity > 0.0001f) ||
+		bNeedStreak ||
 		(P.bGlareEnabled && P.GlareIntensity > 0.0001f) ||
 		(P.bFlareEnabled && P.Lights.Num() > 0 && (P.FlareIntensity > 0.0001f || P.HaloIntensity > 0.0001f)) ||
 		(P.bGodRays && P.GodRaysIntensity > 0.001f) ||
-		(P.bSpeedLines && P.SpeedLinesIntensity > 0.001f);
+		bNeedSpeedLines;
 
 	if (bNeedQuarter)
 	{
@@ -555,41 +552,53 @@ FScreenPassTexture FTrueGlowViewExtension::AfterMotionBlur_RenderThread(
 
 		FRDGTextureRef StreakStageTex[4] = { BlackDummy, BlackDummy, BlackDummy, BlackDummy };
 
-		if (P.bStreakEnabled || P.bSpeedLines)
+		if (bNeedStreak || bNeedSpeedLines)
 		{
 			const float LengthQuarterPx = FMath::Max(8.0f, P.StreakLength * Scale1080 * 0.25f);
 			const float BaseSpacing = LengthQuarterPx / 32.0f;                    // 4 级 × 4 tap 间距翻倍 → 总达 = 32×base
 			const float Attenuation = FMath::Clamp(0.7f / FMath::Max(0.25f, P.StreakThickness), 0.05f, 2.0f);
 			const float StreakCut = FMath::Max(0.0f, (P.StreakThresholdMul - 1.0f) * P.BloomThreshold);
 
-			FRDGTextureRef StreakIn = QuarterTex;
 			const uint32 StreakStageCount = FMath::Clamp(P.StreakStages, 2, 4);
-			for (uint32 Stage = 0; Stage < StreakStageCount; ++Stage)
+			auto AddStreakChain = [&](bool bVertical)
 			{
-				FRDGTextureRef Target = CreateTGTexture(GraphBuilder, QuarterSize, *FString::Printf(TEXT("TG.Streak.S%u"), Stage));
-				StreakStageTex[Stage] = Target;
+				FRDGTextureRef StreakIn = QuarterTex;
+				for (uint32 Stage = 0; Stage < StreakStageCount; ++Stage)
+				{
+					FRDGTextureRef Target = CreateTGTexture(GraphBuilder, QuarterSize, *FString::Printf(TEXT("TG.Streak.S%u"), Stage));
+					StreakStageTex[Stage] = Target;
 
-				FTGStreakPS::FParameters* SPrm = GraphBuilder.AllocParameters<FTGStreakPS::FParameters>();
-				SPrm->Input = GetExactViewportParams(QuarterSize);
-				SPrm->Output = GetExactViewportParams(QuarterSize);
-				SPrm->InputTexture = StreakIn;
-				SPrm->InputSampler = BilinearClampSampler;
-				SPrm->ThresholdCut = StreakCut;
-				SPrm->Tint = ToTint4(P.StreakTint);
-				SPrm->Spacing = BaseSpacing * (1 << Stage);
-				SPrm->Attenuation = Attenuation;
-				SPrm->Stage = Stage;
-				SPrm->RenderTargets[0] = FRenderTargetBinding(Target, ERenderTargetLoadAction::ENoAction);
+					FTGStreakPS::FParameters* SPrm = GraphBuilder.AllocParameters<FTGStreakPS::FParameters>();
+					SPrm->Input = GetExactViewportParams(QuarterSize);
+					SPrm->Output = GetExactViewportParams(QuarterSize);
+					SPrm->InputTexture = StreakIn;
+					SPrm->InputSampler = BilinearClampSampler;
+					SPrm->ThresholdCut = StreakCut;
+					SPrm->Tint = ToTint4(P.StreakTint);
+					const float Spacing = BaseSpacing * (1 << Stage);
+					SPrm->SampleStep = bVertical ? FVector2f(0.0f, Spacing) : FVector2f(Spacing, 0.0f);
+					SPrm->Attenuation = Attenuation;
+					SPrm->Stage = Stage;
+					SPrm->RenderTargets[0] = FRenderTargetBinding(Target, ERenderTargetLoadAction::ENoAction);
 
-				TShaderMapRef<FTGStreakPS> SShader(ShaderMap);
-				FPixelShaderUtils::AddFullscreenPass(
-					GraphBuilder, ShaderMap,
-					RDG_EVENT_NAME("TG.Streak.S%u %dx%d", Stage, QuarterSize.X, QuarterSize.Y),
-					SShader, SPrm, FIntRect(FIntPoint::ZeroValue, QuarterSize));
+					TShaderMapRef<FTGStreakPS> SShader(ShaderMap);
+					FPixelShaderUtils::AddFullscreenPass(
+						GraphBuilder, ShaderMap,
+						RDG_EVENT_NAME("TG.Streak.S%u %dx%d", Stage, QuarterSize.X, QuarterSize.Y),
+						SShader, SPrm, FIntRect(FIntPoint::ZeroValue, QuarterSize));
 
-				StreakIn = Target;
+					StreakIn = Target;
+				}
+				return StreakIn;
+			};
+
+			const bool bVerticalStreak = bNeedStreak && P.bVerticalStreak;
+			StreakResult = AddStreakChain(bVerticalStreak);
+			// 速度线沿用原来的横向基底。仅在两种效果同时需要不同方向时分开计算。
+			if (bVerticalStreak && bNeedSpeedLines)
+			{
+				AddStreakChain(false);
 			}
-			StreakResult = StreakIn;
 			// 级数不足 4 时用最深级补齐（速度线接口定长）
 			for (uint32 Fill = StreakStageCount; Fill < 4; ++Fill)
 			{
@@ -720,7 +729,7 @@ FScreenPassTexture FTrueGlowViewExtension::AfterMotionBlur_RenderThread(
 		}
 
 		// ---- 高级：速度线（v1 算法，光条级联纹理驱动）----
-		if (P.bSpeedLines && P.SpeedLinesIntensity > 0.001f)
+		if (bNeedSpeedLines)
 		{
 			const float Rad = FMath::DegreesToRadians(P.SpeedLinesAngle);
 			const float Sigma = FMath::Max(0.5f, 1.5f * Scale1080 * 0.25f);

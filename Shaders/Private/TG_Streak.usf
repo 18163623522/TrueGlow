@@ -1,8 +1,8 @@
 // Copyright pengxiwei. All Rights Reserved.
 
-// S3 横向光条（anamorphic streak）：4 级级联横向模糊，间距逐级翻倍（无断层、无stepping）。
+// S3 光条：沿选定的屏幕轴级联模糊，间距逐级翻倍。
 // Stage==0（首级）先做"阈值倍率"额外裁切（只留最亮核）+ 保亮度染色；
-// Stage 1..3 为纯横向扩展。输出 1/4 分辨率 StreakTex。
+// Stage 1..3 沿同一方向扩展。输出 1/4 分辨率 StreakTex。
 
 #include "/Engine/Private/Common.ush"
 #include "/Engine/Private/ScreenPass.ush"
@@ -16,7 +16,7 @@ SCREEN_PASS_TEXTURE_VIEWPORT(Output)
 
 float ThresholdCut;    // 额外亮度裁切（(Mul-1)*BloomThreshold），0 = 与泛光共阈值
 float4 Tint;
-float Spacing;         // 本级 tap 间距（texel）
+float2 SampleStep;     // 本级横向或纵向采样步长（texel）
 float Attenuation;     // 指数衰减：越大光条收得越紧
 uint Stage;
 
@@ -41,7 +41,7 @@ void MainPS(float4 SvPosition : SV_POSITION, out float4 OutColor : SV_Target0)
 	for (int j = -4; j <= 4; ++j)
 	{
 		const float W = (j == 0) ? 1.0 : exp(-abs(j) * Attenuation);
-		const float2 SampleUV = UV + float2(j * Spacing * Input_ExtentInverse.x, 0.0);
+		const float2 SampleUV = UV + j * SampleStep * Input_ExtentInverse;
 
 		float3 C;
 		if (Stage == 0)

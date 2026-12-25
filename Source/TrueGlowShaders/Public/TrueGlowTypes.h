@@ -24,6 +24,7 @@ struct FTrueGlowParams
 	// ---- 总控 ----
 	bool bEnabled = true;
 	bool bAllowSceneCapture = false;
+	bool bTakeOverEngineBloom = false;
 
 	// ---- S1 严格筛源（R4-B2：默认 Legacy 保持不变，SelectedLens 按 CustomDepth+Stencil 严格筛选）----
 	int32 SourceMode = 0;                // 0=Legacy 全屏, 1=SelectedLens 严格筛源
@@ -32,6 +33,7 @@ struct FTrueGlowParams
 	int32 SourceFilterMode = 0;          // 0=R1 StrictBlockAll4, 1=R1b StrictErode3x3, 2=B1 StencilOnly
 	float SourceDepthBias = 0.0f;        // 设备 Z 容差（默认 0.0 = 严格相等）
 	bool bRequireCustomDepthJitterMatch = true; // 时域抗锯齿启用时要求 r.CustomDepthTemporalAAJitter != 0
+	bool RequiresDepthJitter() const { return SourceFilterMode != 2 && bRequireCustomDepthJitterMatch; }
 
 	// ---- 性能与中晕形状（R4-B3）----
 	bool bFastPyramid = true;            // 4-tap 双线性 Tent 升采样 + L2..L5 5-tap 降采样
@@ -49,6 +51,7 @@ struct FTrueGlowParams
 
 	// ---- S3 横向光条 ----
 	bool bStreakEnabled = true;
+	bool bVerticalStreak = false;
 	float StreakIntensity = 0.4f;
 	FLinearColor StreakTint = FLinearColor(0.55f, 0.75f, 1.0f, 1.0f);
 	float StreakLength = 420.0f;       // px @1080 高度标定
@@ -105,4 +108,11 @@ struct FTrueGlowParams
 	int32 SpeedLinesCount = 5;
 	float SpeedLinesSpacing = 14.0f;
 	float SpeedLinesLength = 520.0f;
+
+	bool NeedsSceneLights() const
+	{
+		const bool bFlare = bFlareEnabled && (FlareIntensity > 0.0001f || HaloIntensity > 0.0001f);
+		const bool bRays = bGodRays && GodRaysIntensity > 0.001f && !bGodRaysUseOverride;
+		return bEnabled && (bFlare || bRays);
+	}
 };

@@ -15,8 +15,8 @@ class TRUEGLOW_API FTrueGlowLightCollector
 public:
 	static FTrueGlowLightCollector& Get();
 
-	/** 由主模块 Ticker 驱动；内部按 0.25s 节流。 */
-	static void Tick(float DeltaSeconds);
+	/** 由需要场景灯光的渲染快照触发，按 0.25s 节流。 */
+	static void Tick(float DeltaSeconds = 0.0f);
 
 	const TArray<FTrueGlowLight>& GetCollectedLights() const { return Lights; }
 

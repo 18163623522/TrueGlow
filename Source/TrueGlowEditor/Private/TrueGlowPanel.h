@@ -3,15 +3,12 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "SlateFwd.h"
 #include "Widgets/SCompoundWidget.h"
 
 class IDetailsView;
+class SButton;
+class STextBlock;
 
-/**
- * TrueGlow v2 面板：预设行 + 总开关 + 档位状态 + 按住对比 + 参数区。
- * M6 后参数区拆 基本/高级 两页（SetIsCategoryHidden 过滤"高级 Advanced"前缀）。
- */
 class STrueGlowPanel : public SCompoundWidget
 {
 public:
@@ -21,17 +18,15 @@ public:
 	void Construct(const FArguments& InArgs);
 
 private:
-	TSharedRef<SWidget> MakePresetRow();
-	TSharedRef<SWidget> OnGeneratePresetCombo(TSharedPtr<FString> Item) const;
-	void OnPresetSelected(TSharedPtr<FString> Item, ESelectInfo::Type SelectInfo);
-	void RefreshTierStatus();
-	void RefreshDetails();
+	friend class FTrueGlowPanelTest;
+	TSharedRef<SWidget> MakePresetMenu();
+	void SetAdvanced(bool bShowAdvanced);
+	void RefreshStatus();
 
-	TArray<TSharedPtr<FString>> PresetOptions;
-	TSharedPtr<FString> CurrentPreset;
-	TSharedPtr<SComboBox<TSharedPtr<FString>>> PresetCombo;
+	bool bAdvanced = false;
 	TSharedPtr<IDetailsView> DetailsView;
-	TSharedPtr<class STextBlock> TierTextBlock;
-	TSharedPtr<class STextBlock> SourceStatusTextBlock;
-	TSharedPtr<class SButton> FixCustomDepthButton;
+	TSharedPtr<SButton> CompareButton;
+	TSharedPtr<STextBlock> TierTextBlock;
+	TSharedPtr<STextBlock> SourceStatusTextBlock;
+	TSharedPtr<SButton> FixCustomDepthButton;
 };

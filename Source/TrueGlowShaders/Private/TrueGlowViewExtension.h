@@ -24,8 +24,8 @@ public:
 
 	// ISceneViewExtension 接口
 	virtual void SetupViewFamily(FSceneViewFamily& InViewFamily) override {}
-	virtual void SetupView(FSceneViewFamily& InViewFamily, FSceneView& InView) override {}
-	virtual void BeginRenderViewFamily(FSceneViewFamily& InViewFamily) override;
+	virtual void SetupView(FSceneViewFamily& InViewFamily, FSceneView& InView) override;
+	virtual void BeginRenderViewFamily(FSceneViewFamily& InViewFamily) override {}
 
 	// UE5.5+：IsActiveThisFrameInContext 更名为 IsActiveThisFrame_Internal。
 	virtual bool IsActiveThisFrame_Internal(const FSceneViewExtensionContext& Context) const override;
@@ -39,7 +39,7 @@ private:
 		FRDGBuilder& GraphBuilder, const FSceneView& View,
 		const FPostProcessMaterialInputs& Inputs);
 
-	/** 游戏线程在 BeginRenderViewFamily 里刷新，渲染线程回调里加锁拷贝。 */
+	/** 游戏线程在 SetupView 里刷新，渲染线程回调里加锁拷贝。 */
 	FCriticalSection ParamsCS;
 	FTrueGlowParams Params;
 };

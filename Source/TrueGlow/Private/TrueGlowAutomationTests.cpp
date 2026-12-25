@@ -23,14 +23,14 @@ namespace
 			if (CVar)
 			{
 				OldVal = CVar->GetInt();
-				CVar->Set(NewVal, ECVF_SetByCode);
+				CVar->SetWithCurrentPriority(NewVal);
 			}
 		}
 		~FScopedCVarInt()
 		{
 			if (CVar)
 			{
-				CVar->Set(OldVal, ECVF_SetByCode);
+				CVar->SetWithCurrentPriority(OldVal);
 			}
 		}
 	};
@@ -45,14 +45,14 @@ namespace
 			if (CVar)
 			{
 				OldVal = CVar->GetFloat();
-				CVar->Set(NewVal, ECVF_SetByCode);
+				CVar->SetWithCurrentPriority(NewVal);
 			}
 		}
 		~FScopedCVarFloat()
 		{
 			if (CVar)
 			{
-				CVar->Set(OldVal, ECVF_SetByCode);
+				CVar->SetWithCurrentPriority(OldVal);
 			}
 		}
 	};
@@ -229,6 +229,63 @@ bool FTrueGlowPresetsTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("SourceMode preserved across presets"), S->SourceMode, ETrueGlowSourceMode::SelectedLens);
 	TestEqual(TEXT("SourceStencilId preserved across presets"), S->SourceStencilId, 123);
 
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FTrueGlowFocusTest,
+	"TrueGlow.Settings.FocusedPresetsAndStreak",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FTrueGlowFocusTest::RunTest(const FString& Parameters)
+{
+	UTrueGlowSettings* S = NewObject<UTrueGlowSettings>();
+	S->bFlareEnabled = S->bGodRays = S->bSpeedLines = false;
+	S->bBloomEnabled = false;
+	S->GhostCount = 7;
+	S->FlareIntensity = 1.75f;
+	for (const TCHAR* Name : { TEXT("WuWa"), TEXT("Neon"), TEXT("Combat"), TEXT("Soft") })
+	{
+		TestTrue(Name, TrueGlowPresets::ApplyByName(Name, *S));
+		TestTrue(TEXT("Preset enables bloom"), S->bBloomEnabled);
+		TestFalse(TEXT("Preset leaves optional effects off"), S->bFlareEnabled || S->bGodRays || S->bSpeedLines);
+	}
+	TestEqual(TEXT("Preset tracks the applied look"), S->Preset, ETrueGlowPreset::Soft);
+	S->bFlareEnabled = S->bGodRays = S->bSpeedLines = true;
+	TrueGlowPresets::ApplyByName(TEXT("柔和"), *S);
+	TestTrue(TEXT("Preset leaves opt-in effects on"), S->bFlareEnabled && S->bGodRays && S->bSpeedLines);
+	TestEqual(TEXT("Keep ghost count"), S->GhostCount, 7);
+	TestEqual(TEXT("Keep flare strength"), S->FlareIntensity, 1.75f);
+	TrueGlowPresets::ApplyByName(TEXT("夜景霓虹"), *S);
+	TestEqual(TEXT("Localized preset tracks the same look"), S->Preset, ETrueGlowPreset::Neon);
+	const float PriorIntensity = S->BloomIntensity;
+	TrueGlowPresets::ApplyByName(TEXT("Custom"), *S);
+	TestEqual(TEXT("Switch to Custom"), S->Preset, ETrueGlowPreset::Custom);
+	TestEqual(TEXT("Custom leaves look unchanged"), S->BloomIntensity, PriorIntensity);
+	TestNotNull(TEXT("Vertical streak control"), FindFProperty<FBoolProperty>(S->GetClass(), TEXT("bVerticalStreak")));
+	S->bVerticalStreak = false;
+	TestFalse(TEXT("Horizontal snapshot"), S->BuildParams().bVerticalStreak);
+	S->bVerticalStreak = true;
+	TrueGlowPresets::ApplyByName(TEXT("Combat"), *S);
+	TestTrue(TEXT("Preset keeps vertical direction"), S->BuildParams().bVerticalStreak);
+	S->bFlareEnabled = S->bGodRays = false;
+	FTrueGlowParams P = S->BuildParams();
+	P.bEnabled = true;
+	TestFalse(TEXT("No scene lights for the basic look"), P.NeedsSceneLights());
+	P.bGodRays = true;
+	P.GodRaysIntensity = 1.0f;
+	P.bGodRaysUseOverride = false;
+	TestTrue(TEXT("Rays need scene lights"), P.NeedsSceneLights());
+	P.bGodRaysUseOverride = true;
+	TestFalse(TEXT("Explicit ray origin skips the collector"), P.NeedsSceneLights());
+	P.bFlareEnabled = true;
+	TestTrue(TEXT("Flare needs scene lights"), P.NeedsSceneLights());
+	P.bEnabled = false;
+	TestFalse(TEXT("Disabled effect skips the collector"), P.NeedsSceneLights());
+	S->bTakeOverEngineBloom = true;
+	TestTrue(TEXT("Per-view bloom override enabled"), S->BuildParams().bTakeOverEngineBloom);
+	S->bTakeOverEngineBloom = false;
+	TestFalse(TEXT("Per-view bloom override disabled"), S->BuildParams().bTakeOverEngineBloom);
 	return true;
 }
 

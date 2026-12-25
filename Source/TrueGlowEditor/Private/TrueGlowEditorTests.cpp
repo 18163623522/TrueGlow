@@ -4,6 +4,10 @@
 
 #include "Misc/AutomationTest.h"
 #include "TrueGlowSettings.h"
+#include "TrueGlowPanel.h"
+#include "IDetailsView.h"
+#include "PropertyPath.h"
+#include "Widgets/Input/SButton.h"
 #include "Components/SceneCaptureComponent2D.h"
 #include "Editor.h"
 #include "Engine/SceneCapture2D.h"
@@ -24,21 +28,21 @@ namespace
 			if (CVar)
 			{
 				OldVal = CVar->GetInt();
-				CVar->Set(NewVal, ECVF_SetByCode);
+				CVar->SetWithCurrentPriority(NewVal);
 			}
 		}
 		void Set(int32 NewVal)
 		{
 			if (CVar)
 			{
-				CVar->Set(NewVal, ECVF_SetByCode);
+				CVar->SetWithCurrentPriority(NewVal);
 			}
 		}
 		~FScopedEditorCVarInt()
 		{
 			if (CVar)
 			{
-				CVar->Set(OldVal, ECVF_SetByCode);
+				CVar->SetWithCurrentPriority(OldVal);
 			}
 		}
 	};
@@ -53,14 +57,14 @@ namespace
 			if (CVar)
 			{
 				OldVal = CVar->GetFloat();
-				CVar->Set(NewVal, ECVF_SetByCode);
+				CVar->SetWithCurrentPriority(NewVal);
 			}
 		}
 		~FScopedEditorCVarFloat()
 		{
 			if (CVar)
 			{
-				CVar->Set(OldVal, ECVF_SetByCode);
+				CVar->SetWithCurrentPriority(OldVal);
 			}
 		}
 	};
@@ -121,6 +125,15 @@ bool FTrueGlowGPUPipelineSmokeTest::RunTest(const FString& Parameters)
 		CaptureComp->CaptureScene();
 		FlushRenderingCommands();
 
+		// A single bloom level must also provide a valid film-softness source.
+		{
+			TGuardValue<bool> Bloom(Settings->bBloomEnabled, true);
+			TGuardValue<float> Soft(Settings->FilmSoftIntensity, 0.5f);
+			FScopedEditorCVarInt Levels(TEXT("tg.Bloom.Levels"), 1);
+			CaptureComp->CaptureScene();
+			FlushRenderingCommands();
+		}
+
 		// 2. SelectedLens Strict R1
 		CSourceMode.Set(1);
 		CSourceFilter.Set(0);
@@ -152,6 +165,73 @@ bool FTrueGlowGPUPipelineSmokeTest::RunTest(const FString& Parameters)
 	Settings->bAllowSceneCapture = bOldAllowSceneCapture;
 	CaptureActor->Destroy();
 
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FTrueGlowPanelTest,
+	"TrueGlow.Editor.FocusedPanel",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FTrueGlowPanelTest::RunTest(const FString& Parameters)
+{
+	auto* Settings = UTrueGlowSettings::Get();
+	TGuardValue<TAttribute<bool>> RestoreBinding(Settings->PreviewBypass, TAttribute<bool>());
+	const TSharedRef<STrueGlowPanel> Panel = SNew(STrueGlowPanel);
+	auto GetFields = [&Panel]()
+	{
+		TSet<FName> Fields;
+		for (const FPropertyPath& Path : Panel->DetailsView->GetPropertiesInOrderDisplayed())
+		{
+			Fields.Add(Path.GetRootProperty().Property->GetFName());
+		}
+		return Fields;
+	};
+	const TSet<FName> Quick = GetFields();
+	TestTrue(TEXT("Quick bloom"), Quick.Contains(TEXT("BloomIntensity")));
+	TestTrue(TEXT("Quick streak"), Quick.Contains(TEXT("StreakLength")));
+	TestTrue(TEXT("Quick glare"), Quick.Contains(TEXT("GlareRadius")));
+	TestTrue(TEXT("Quick source selection"), Quick.Contains(TEXT("SourceMode")));
+	TestFalse(TEXT("No duplicate preset"), Quick.Contains(TEXT("Preset")));
+	TestFalse(TEXT("No duplicate switch"), Quick.Contains(TEXT("bEnabled")));
+	TestFalse(TEXT("Flare is advanced"), Quick.Contains(TEXT("bFlareEnabled")));
+	TestFalse(TEXT("Speed lines are advanced"), Quick.Contains(TEXT("bSpeedLines")));
+	TestFalse(TEXT("God rays are advanced"), Quick.Contains(TEXT("bGodRays")));
+	TestTrue(TEXT("Direction is quick"), Quick.Contains(TEXT("bVerticalStreak")));
+	Panel->SetAdvanced(true);
+	const TSet<FName> Advanced = GetFields();
+	TestTrue(TEXT("Advanced still supports flare"), Advanced.Contains(TEXT("bFlareEnabled")));
+	TestTrue(TEXT("Advanced still supports rays"), Advanced.Contains(TEXT("bGodRays")));
+	TestTrue(TEXT("Advanced still supports speed lines"), Advanced.Contains(TEXT("bSpeedLines")));
+	TestTrue(TEXT("Advanced tuning"), Advanced.Contains(TEXT("BloomLevels")));
+	TestFalse(TEXT("No duplicate intensity"), Advanced.Contains(TEXT("BloomIntensity")));
+	Panel->SetAdvanced(false);
+	TestTrue(TEXT("Return to quick page"), GetFields().Contains(TEXT("BloomIntensity")));
+
+	{
+		FScopedEditorCVarInt Selected(TEXT("tg.Source.Mode"), 1);
+		FScopedEditorCVarInt StencilOnly(TEXT("tg.Source.Filter"), 2);
+		FScopedEditorCVarInt Depth(TEXT("r.CustomDepth"), 3);
+		FScopedEditorCVarInt Jitter(TEXT("r.CustomDepthTemporalAAJitter"), 0);
+		Panel->RefreshStatus();
+		TestFalse(TEXT("Stencil-only ignores jitter"), Panel->FixCustomDepthButton->GetVisibility().IsVisible());
+	}
+	Panel->RefreshStatus();
+
+	TGuardValue<bool> Enable(UTrueGlowSettings::Get()->bEnabled, true);
+	FScopedEditorCVarInt Console(TEXT("tg.Enable"), 0);
+	const FKeyEvent Enter(EKeys::Enter, FModifierKeysState(), 0, false, 0, 0);
+	SWidget& Compare = *Panel->CompareButton;
+	Compare.OnKeyDown(Compare.GetCachedGeometry(), Enter);
+	TestFalse(TEXT("Hold bypasses the snapshot"), UTrueGlowSettings::Get()->BuildParams().bEnabled);
+	Compare.OnKeyUp(Compare.GetCachedGeometry(), Enter);
+	TestTrue(TEXT("Release restores the snapshot"), UTrueGlowSettings::Get()->BuildParams().bEnabled);
+	TestEqual(TEXT("Respect disabled console override"), Console.CVar->GetInt(), 0);
+	Console.Set(1);
+	Compare.OnKeyDown(Compare.GetCachedGeometry(), Enter);
+	TestEqual(TEXT("No console writes during preview"), Console.CVar->GetInt(), 1);
+	Compare.OnMouseCaptureLost(FCaptureLostEvent());
+	TestTrue(TEXT("Capture loss restores the snapshot"), Settings->BuildParams().bEnabled);
 	return true;
 }
 

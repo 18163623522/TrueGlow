@@ -2,7 +2,6 @@
 
 #include "TrueGlowSettings.h"
 #include "TrueGlowCVars.h"
-#include "TrueGlowLightCollector.h"
 #include "TrueGlowPerfGovernor.h"
 #include "TrueGlowPresets.h"
 #include "TrueGlowBlueprintLibrary.h"
@@ -14,7 +13,14 @@ FTrueGlowParams UTrueGlowSettings::BuildParams() const
 {
 	FTrueGlowParams P;
 	P.bEnabled = bEnabled;
+#if WITH_EDITOR
+	if (PreviewBypass.IsBound() && PreviewBypass.Get())
+	{
+		P.bEnabled = false;
+	}
+#endif
 	P.bAllowSceneCapture = bAllowSceneCapture;
+	P.bTakeOverEngineBloom = bTakeOverEngineBloom;
 	P.bBloomEnabled = bBloomEnabled;
 	P.BloomIntensity = BloomIntensity;
 	P.BloomThreshold = BloomThreshold;
@@ -47,6 +53,7 @@ FTrueGlowParams UTrueGlowSettings::BuildParams() const
 	if (TrueGlowCVars::SourceDepthBiasOverride() >= 0.0f) { P.SourceDepthBias = TrueGlowCVars::SourceDepthBiasOverride(); }
 	if (TrueGlowCVars::SourceRequireJitterMatchOverride() >= 0) { P.bRequireCustomDepthJitterMatch = (TrueGlowCVars::SourceRequireJitterMatchOverride() != 0); }
 	P.bStreakEnabled = bStreakEnabled;
+	P.bVerticalStreak = bVerticalStreak;
 	P.StreakIntensity = StreakIntensity;
 	P.StreakTint = StreakTint;
 	P.StreakLength = StreakLength;
@@ -64,7 +71,6 @@ FTrueGlowParams UTrueGlowSettings::BuildParams() const
 	P.GhostDispersal = GhostDispersal;
 	P.HaloIntensity = HaloIntensity;
 	P.HaloRadius = HaloRadius;
-	P.Lights = FTrueGlowLightCollector::Get().GetCollectedLights();
 
 	// 性能管家：档位决定层级上限与各段实际生效（CVar tg.Tier>=0 优先于面板）
 	const FTGTierConfig Tier = FTrueGlowPerfGovernor::GetTierConfig(FTrueGlowPerfGovernor::GetCurrentTier());
@@ -108,7 +114,7 @@ void UTrueGlowSettings::PostEditChangeProperty(FPropertyChangedEvent& PropertyCh
 {
 	Super::PostEditChangeProperty(PropertyChangedEvent);
 
-	const FName ChangedName = PropertyChangedEvent.Property ? PropertyChangedEvent.Property->GetFName() : NAME_None;
+	const FName ChangedName = PropertyChangedEvent.GetMemberPropertyName();
 	if (ChangedName == GET_MEMBER_NAME_CHECKED(UTrueGlowSettings, Preset))
 	{
 		// 预设切换：应用预设值
@@ -116,13 +122,12 @@ void UTrueGlowSettings::PostEditChangeProperty(FPropertyChangedEvent& PropertyCh
 		const FString Name = Enum ? Enum->GetNameStringByValue(int64(Preset)) : FString();
 		TrueGlowPresets::ApplyByName(Name, *this);
 	}
-	else
+	else if (PropertyChangedEvent.MemberProperty && PropertyChangedEvent.MemberProperty->HasMetaData(TEXT("TrueGlowLook")))
 	{
-		// 手动改任何参数 → 回 Custom（预设标记重置）
 		Preset = ETrueGlowPreset::Custom;
 	}
 
-	if (PropertyChangedEvent.Property)
+	if (PropertyChangedEvent.Property && !(PropertyChangedEvent.ChangeType & EPropertyChangeType::Interactive))
 	{
 		SaveConfig();
 	}

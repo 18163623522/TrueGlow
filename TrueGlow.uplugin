@@ -1,9 +1,9 @@
 {
 	"FileVersion": 3,
-	"Version": 21,
-	"VersionName": "2.1.0",
+	"Version": 22,
+	"VersionName": "2.2.0",
 	"FriendlyName": "TrueGlow v2",
-	"Description": "WuWa-grade glow: bloom pyramid / anamorphic streak / light-driven flare / glare, injected before tonemap (UE 5.7/5.8, no engine modification). P0: zero-crash.",
+	"Description": "Selective bloom, horizontal or vertical streaks and diffraction glare. Optional lens effects are available in the advanced panel.",
 	"Category": "Rendering",
 	"CreatedBy": "pengxiwei",
 	"CreatedByURL": "",
