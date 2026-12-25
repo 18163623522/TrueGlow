@@ -1,0 +1,39 @@
+// Copyright pengxiwei. All Rights Reserved.
+
+#include "/Engine/Private/Common.ush"
+#include "/Plugin/TrueGlow/Private/TG_Common.ush"
+
+Texture2D BaseColorTexture;
+Texture2D OpaqueTexture;
+Texture2D DepthTexture;
+int2 ViewMin;
+float BrightStart;
+
+void MainPS(float4 SvPosition : SV_POSITION, out float4 OutColor : SV_Target0)
+{
+	const float2 Pixel = SvPosition.xy + ViewMin;
+	const int3 Address = int3(Pixel, 0);
+	const float Z = DepthTexture.Load(Address).r;
+	// 几何法线不受地砖法线贴图或 GBuffer 打包方式影响。
+	const float3 Position = SvPositionToTranslatedWorld(float4(Pixel, max(Z, 1e-8), 1));
+	const float3 N = cross(ddx(Position), ddy(Position));
+	const float Up = N.z * rsqrt(max(dot(N,N), 1e-12));
+	const float Ground = smoothstep(0.82, 0.95, Up);
+	const float3 Lit = OpaqueTexture.Load(Address).rgb;
+	const float Peak = max(Lit.x, max(Lit.y, Lit.z));
+	OutColor = 0;
+	if (Z > 0 && Ground > 0 && Peak > BrightStart)
+	{
+		const float3 Base = BaseColorTexture.Load(Address).rgb;
+		// 基础缓冲为 R11G11B10。一个尾数单位以内的差异可能仅来自格式转换。
+		float3 Delta = max(Lit - Base, 0);
+		const float3 Quantization = Base * float3(1.0 / 64, 1.0 / 64, 1.0 / 32);
+		Delta *= step(Quantization, Delta);
+		// 后续遮蔽会调暗基础通道。对原本已有自发光的通道，参考另两通道
+		// 共有的光照增量，避免在彩色自发光上留下中性高光。
+		const float3 Shared = min(Delta.yzx, Delta.zxy);
+		Delta = max(Delta, min(Shared, Lit) * smoothstep(BrightStart, BrightStart + 1, Base));
+		OutColor.rgb = min(Delta * Ground, 64000.0);
+		OutColor.a = max(Base.r, max(Base.g, Base.b));
+	}
+}

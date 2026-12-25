@@ -9,39 +9,21 @@ float TGLuma(float3 Color)
 	return dot(Color, float3(0.299, 0.587, 0.114));
 }
 
-// Jimenez 软阈值：膝区二次抬升、高于阈值线性，Knee→0 退化为硬阈值。
+// 对峰值通道求一次软阈值，RGB 共用增益。避免逐通道减阈值把暖光切成纯红。
 float3 TGSoftThreshold(float3 Color, float Threshold, float Knee)
 {
-	float3 Result = float3(0.0, 0.0, 0.0);
+	const float Peak = max(Color.r, max(Color.g, Color.b));
+	const float Delta = Peak - Threshold;
+	const float T = clamp(Delta + Knee, 0, 2 * Knee);
+	const float Soft = T * T / max(4 * Knee, 1e-5);
+	return max(Color, 0) * saturate(max(Delta, Soft) / max(Peak, 1e-5));
+}
 
-	[unroll]
-	for (int i = 0; i < 3; ++i)
-	{
-		float x = Color[i];
-		float v = 0.0;
-
-		if (Knee < 0.0001)
-		{
-			v = max(0.0, x - Threshold);
-		}
-		else if (x <= Threshold - Knee)
-		{
-			v = 0.0;
-		}
-		else if (x >= Threshold + Knee)
-		{
-			v = x - Threshold;
-		}
-		else
-		{
-			float t = x - Threshold + Knee;
-			v = t * t / (4.0 * Knee);
-		}
-
-		Result[i] = v;
-	}
-
-	return Result;
+// 只让高亮核心产生明显的定向散射，接近阈值的小变化平滑起落。
+float3 TGOpticalCore(float3 C, float Cut)
+{
+	const float Peak = max(C.r, max(C.g, C.b));
+	return C * (Cut > 0 ? smoothstep(Cut, 3.0 * Cut, Peak) : 1.0);
 }
 
 // COD:AW 式 9-tap tent（覆盖 4x4 像素区域，双线性权重 1-2-1）

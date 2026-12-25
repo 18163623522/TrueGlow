@@ -80,6 +80,11 @@ bool FTrueGlowSettingsAndCVarsTest::RunTest(const FString& Parameters)
 
 	const FTrueGlowParams DefaultP = S->BuildParams();
 	TestEqual(TEXT("Default BuildParams SourceMode"), DefaultP.SourceMode, 0);
+	TestTrue(TEXT("Full screen filters floor lighting without tags"), DefaultP.bFilterGroundReflections);
+	{
+		TGuardValue<bool> OptOut(S->bFilterGroundReflections, false);
+		TestFalse(TEXT("Full screen opt-out"), S->BuildParams().bFilterGroundReflections);
+	}
 	TestEqual(TEXT("Default BuildParams DepthBias"), DefaultP.SourceDepthBias, 0.0f);
 
 	// CVar overrides
@@ -95,6 +100,7 @@ bool FTrueGlowSettingsAndCVarsTest::RunTest(const FString& Parameters)
 
 		const FTrueGlowParams P = S->BuildParams();
 		TestEqual(TEXT("CVar SourceMode override"), P.SourceMode, 1);
+		TestFalse(TEXT("Do not filter an explicitly selected emitter"), P.bFilterGroundReflections);
 		TestEqual(TEXT("CVar StencilId override"), P.SourceStencilId, 42);
 		TestEqual(TEXT("CVar MatchMode override"), P.SourceStencilMatchMode, 1);
 		TestEqual(TEXT("CVar FilterMode override"), P.SourceFilterMode, 1);
@@ -218,6 +224,7 @@ bool FTrueGlowPresetsTest::RunTest(const FString& Parameters)
 	UTrueGlowSettings* S = NewObject<UTrueGlowSettings>();
 	S->SourceMode = ETrueGlowSourceMode::SelectedLens;
 	S->SourceStencilId = 123;
+	S->bFilterGroundReflections = false;
 
 	TestTrue(TEXT("Apply WuWa"), TrueGlowPresets::ApplyByName(TEXT("WuWa"), *S));
 	TestTrue(TEXT("Apply Neon"), TrueGlowPresets::ApplyByName(TEXT("Neon"), *S));
@@ -228,6 +235,7 @@ bool FTrueGlowPresetsTest::RunTest(const FString& Parameters)
 	// Presets must never clobber SourceMode or SourceStencilId
 	TestEqual(TEXT("SourceMode preserved across presets"), S->SourceMode, ETrueGlowSourceMode::SelectedLens);
 	TestEqual(TEXT("SourceStencilId preserved across presets"), S->SourceStencilId, 123);
+	TestFalse(TEXT("Ground filter opt-out preserved"), S->bFilterGroundReflections);
 
 	return true;
 }
@@ -241,6 +249,12 @@ bool FTrueGlowFocusTest::RunTest(const FString& Parameters)
 {
 	UTrueGlowSettings* S = NewObject<UTrueGlowSettings>();
 	S->bFlareEnabled = S->bGodRays = S->bSpeedLines = false;
+	const FTrueGlowParams Defaults = S->BuildParams();
+	TrueGlowPresets::ApplyByName(TEXT("WuWa"), *S);
+	TestEqual(TEXT("Initial bloom matches preset"), Defaults.BloomIntensity, S->BloomIntensity);
+	TestEqual(TEXT("Initial streak matches preset"), Defaults.StreakLength, S->StreakLength);
+	TestEqual(TEXT("Initial star matches preset"), Defaults.GlareRadius, S->GlareRadius);
+	TestTrue(TEXT("Stronger cores trigger streaks then stars"), S->StreakThresholdMul > 1.f && S->GlareThresholdMul > S->StreakThresholdMul);
 	S->bBloomEnabled = false;
 	S->GhostCount = 7;
 	S->FlareIntensity = 1.75f;

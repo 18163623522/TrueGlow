@@ -1,13 +1,19 @@
 // Copyright pengxiwei. All Rights Reserved.
 
-// S1 亮部提取：4-tap Karis 平均（按亮度反加权，抑制高亮点降采样闪烁）
-// → 清洗 → 软阈值。输出 1/2 分辨率 BrightTex，是后续所有段的共用输入。
+// S1 全屏亮部。各采样先做软阈值，避免细亮线因落在不同降采样格上而闪烁。
 
 #include "/Engine/Private/Common.ush"
 #include "/Engine/Private/ScreenPass.ush"
 #include "/Plugin/TrueGlow/Private/TG_Common.ush"
 
 Texture2D InputTexture;
+Texture2D GroundTexture;
+float4 GroundUVScaleBias;
+float2 GroundFootprint;
+Texture2D TranslucencyTexture;
+float4 TranslucencyUVScaleBias;
+float4 TranslucencyUVBounds;
+uint bFilterGround;
 SamplerState InputSampler;
 
 SCREEN_PASS_TEXTURE_VIEWPORT(Input)
@@ -31,6 +37,44 @@ float3 SampleSafe(float2 UV)
 		InputTexture, InputSampler,
 		clamp(UV, Input_UVViewportBilinearMin, Input_UVViewportBilinearMax), 0).rgb;
 
+	if (bFilterGround != 0 && any(Color > Threshold - Knee))
+	{
+		const float2 GroundUV = UV * GroundUVScaleBias.xy + GroundUVScaleBias.zw;
+		const float4 Surface = Texture2DSampleLevel(GroundTexture, InputSampler, GroundUV, 0);
+		float3 Ground = Surface.rgb;
+		[branch] if (any(Ground > 0))
+		{
+			// TSR/TAA 会在极亮的反射边缘重建相邻样本。只在反光范围内补偿。
+			if (GroundFootprint.x > 0)
+			{
+				const float2 X = float2(GroundFootprint.x, 0);
+				const float2 Y = float2(0, GroundFootprint.y);
+				Ground = max(Ground, Texture2DSampleLevel(GroundTexture, InputSampler, GroundUV - X, 0).rgb);
+				Ground = max(Ground, Texture2DSampleLevel(GroundTexture, InputSampler, GroundUV + X, 0).rgb);
+				Ground = max(Ground, Texture2DSampleLevel(GroundTexture, InputSampler, GroundUV - Y, 0).rgb);
+				Ground = max(Ground, Texture2DSampleLevel(GroundTexture, InputSampler, GroundUV + Y, 0).rgb);
+			}
+			// 独立半透明已预乘，用透射率保留其下方的自发光。以基础通道峰值约束
+			// 重建结果，防止半透明边缘覆盖率与背景反光经双线性滤波后产生漏光。
+			const float2 TransUV = UV * TranslucencyUVScaleBias.xy + TranslucencyUVScaleBias.zw;
+			const float4 Trans = Texture2DSampleLevel(TranslucencyTexture, InputSampler,
+				clamp(TransUV, TranslucencyUVBounds.xy, TranslucencyUVBounds.zw), 0);
+			const float T = saturate(Trans.a);
+			const float3 Behind = clamp(Color - Surface.rgb * T - Trans.rgb, 0, Surface.a * T);
+			float3 Result = max(Trans.rgb + Behind, Color - Ground);
+			if (Trans.a >= 0.999 && GroundFootprint.x == 0 && all(Ground > 1))
+			{
+				// 已合并的半透明没有独立 alpha。估算背景的最大透过率，保留色差部分。
+				const float3 Ratio = Color / Ground;
+				const float Transmission = saturate(min(Ratio.x, min(Ratio.y, Ratio.z)));
+				const float3 Chroma = max(Color - Ground * Transmission, 0);
+				// 直接扣到最暗通道为零会使半透明光芯变成纯色。按遮挡量回填少量中性色。
+				const float Neutral = max(Chroma.r, max(Chroma.g, Chroma.b)) * (1 - Transmission) * 0.25;
+				Result = max(Result, min(Color, Chroma + Neutral));
+			}
+			return TGSanitize(Result);
+		}
+	}
 	return TGSanitize(Color);
 }
 
@@ -46,13 +90,7 @@ void MainPS(float4 SvPosition : SV_POSITION, out float4 OutColor : SV_Target0)
 	const float3 S2 = SampleSafe(InUV + Off * float2(-1.0,  1.0));
 	const float3 S3 = SampleSafe(InUV + Off * float2( 1.0,  1.0));
 
-	// Karis 平均：亮 tap 权重低，孤立高亮点（萤火虫）不污染结果
-	const float W0 = 1.0 / (1.0 + max(S0.r, max(S0.g, S0.b)));
-	const float W1 = 1.0 / (1.0 + max(S1.r, max(S1.g, S1.b)));
-	const float W2 = 1.0 / (1.0 + max(S2.r, max(S2.g, S2.b)));
-	const float W3 = 1.0 / (1.0 + max(S3.r, max(S3.g, S3.b)));
-
-	const float3 Karis = (S0 * W0 + S1 * W1 + S2 * W2 + S3 * W3) / max(W0 + W1 + W2 + W3, 1e-5);
-
-	OutColor = float4(TGSoftThreshold(Karis, Threshold, Knee), 0.0);
+	const float3 Sum = TGSoftThreshold(S0, Threshold, Knee) + TGSoftThreshold(S1, Threshold, Knee)
+		+ TGSoftThreshold(S2, Threshold, Knee) + TGSoftThreshold(S3, Threshold, Knee);
+	OutColor = float4(Sum * 0.25, 0.0);
 }

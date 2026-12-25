@@ -7,6 +7,8 @@
 #include "ScreenPass.h"
 #include "TrueGlowTypes.h"
 
+class FPostOpaqueRenderParameters;
+
 /**
  * TrueGlow v2 视图扩展：
  * 认领 EPostProcessingPass::MotionBlur 的 after-pass 回调（5.7/5.8 中该调用点对应
@@ -26,6 +28,9 @@ public:
 	virtual void SetupViewFamily(FSceneViewFamily& InViewFamily) override {}
 	virtual void SetupView(FSceneViewFamily& InViewFamily, FSceneView& InView) override;
 	virtual void BeginRenderViewFamily(FSceneViewFamily& InViewFamily) override {}
+	virtual void PostRenderBasePassDeferred_RenderThread(FRDGBuilder& GraphBuilder, FSceneView& InView,
+		const FRenderTargetBindingSlots& RenderTargets, TRDGUniformBufferRef<FSceneTextureUniformParameters> SceneTextures) override;
+	static void CaptureGroundLighting(FPostOpaqueRenderParameters& Inputs);
 
 	// UE5.5+：IsActiveThisFrameInContext 更名为 IsActiveThisFrame_Internal。
 	virtual bool IsActiveThisFrame_Internal(const FSceneViewExtensionContext& Context) const override;

@@ -192,6 +192,7 @@ bool FTrueGlowPanelTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Quick streak"), Quick.Contains(TEXT("StreakLength")));
 	TestTrue(TEXT("Quick glare"), Quick.Contains(TEXT("GlareRadius")));
 	TestTrue(TEXT("Quick source selection"), Quick.Contains(TEXT("SourceMode")));
+	TestTrue(TEXT("Automatic ground reflection filtering is accessible"), Quick.Contains(TEXT("bFilterGroundReflections")));
 	TestFalse(TEXT("No duplicate preset"), Quick.Contains(TEXT("Preset")));
 	TestFalse(TEXT("No duplicate switch"), Quick.Contains(TEXT("bEnabled")));
 	TestFalse(TEXT("Flare is advanced"), Quick.Contains(TEXT("bFlareEnabled")));

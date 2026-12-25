@@ -47,6 +47,7 @@ FTrueGlowParams UTrueGlowSettings::BuildParams() const
 	if (TrueGlowCVars::BloomMidStretchXOverride() > 0.0f) { P.MidHaloStretchX = TrueGlowCVars::BloomMidStretchXOverride(); }
 	if (TrueGlowCVars::FastPyramidOverride() >= 0) { P.bFastPyramid = (TrueGlowCVars::FastPyramidOverride() != 0); }
 	if (TrueGlowCVars::SourceModeOverride() >= 0) { P.SourceMode = FMath::Clamp(TrueGlowCVars::SourceModeOverride(), 0, 1); }
+	P.bFilterGroundReflections = bFilterGroundReflections && P.SourceMode == int32(ETrueGlowSourceMode::Legacy);
 	if (TrueGlowCVars::SourceStencilIdOverride() >= 0) { P.SourceStencilId = FMath::Clamp(TrueGlowCVars::SourceStencilIdOverride(), 0, 255); }
 	if (TrueGlowCVars::SourceMatchModeOverride() >= 0) { P.SourceStencilMatchMode = FMath::Clamp(TrueGlowCVars::SourceMatchModeOverride(), 0, 2); }
 	if (TrueGlowCVars::SourceFilterModeOverride() >= 0) { P.SourceFilterMode = FMath::Clamp(TrueGlowCVars::SourceFilterModeOverride(), 0, 2); }

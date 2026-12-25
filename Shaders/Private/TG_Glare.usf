@@ -1,7 +1,6 @@
 // Copyright pengxiwei. All Rights Reserved.
 
-// S5 星芒（glare）：Directions 方向均匀放射，每方向 Taps 短程采样、线性衰减，
-// 按 tap 数归一（可加性：关星芒不影响其他段）。只抓最亮核（阈值倍率额外裁切）。
+// S5 星芒。每条射线从亮核向外平滑衰减，半径统一使用像素单位。
 // 输出 1/4 分辨率 GlareTex。
 
 #include "/Engine/Private/Common.ush"
@@ -14,10 +13,9 @@ SamplerState InputSampler;
 SCREEN_PASS_TEXTURE_VIEWPORT(Input)
 SCREEN_PASS_TEXTURE_VIEWPORT(Output)
 
-float ThresholdCut;
 float Radius;          // 星芒半径（texel，1/4 分辨率下）
 uint Directions;       // 2..12
-uint Taps;             // 每方向采样数（<=8）
+uint Taps;
 
 void MainPS(float4 SvPosition : SV_POSITION, out float4 OutColor : SV_Target0)
 {
@@ -26,30 +24,27 @@ void MainPS(float4 SvPosition : SV_POSITION, out float4 OutColor : SV_Target0)
 	float3 Acc = 0.0.xxx;
 	float WSum = 0.0;
 
-	[unroll]
-	for (uint d = 0; d < 12; ++d)
+	[loop]
+	for (uint d = 0; d < Directions; ++d)
 	{
-		if (d >= Directions) { break; }
-
 		const float Angle = d * 6.2831853 / Directions + 0.78539816; // +45°：默认 4 向=斜十字
-		const float2 Dir = float2(cos(Angle), sin(Angle));
+		const float2 Ray = float2(cos(Angle), sin(Angle)) * Radius * Input_ExtentInverse;
 
-		[unroll]
-		for (uint t = 1; t <= 8; ++t)
+		[loop]
+		for (uint t = 0; t < Taps; ++t)
 		{
-			if (t > Taps) { break; }
-
-			const float FT = float(t) / float(Taps);
-			const float W = 1.0 - FT * 0.8;   // 线性衰减
-			const float2 SampleUV = UV + Dir * Radius * FT * Input_ExtentInverse / Input_ExtentInverse.x; // 半径按 x texel 标定
+			const float FT = (float(t) + 0.5) / float(Taps);
+			// 近场快速衰减，远端逐渐收尖，到半径处平滑归零。
+			const float Falloff = (1 - FT * FT) / (1 + 4 * FT);
+			const float W = Falloff * Falloff;
+			const float2 SampleUV = UV + Ray * FT;
+			WSum += W;
+			if (any(SampleUV < 0) || any(SampleUV > 1)) { continue; }
 
 			float3 C = Texture2DSampleLevel(
 				InputTexture, InputSampler,
 				clamp(SampleUV, Input_UVViewportBilinearMin, Input_UVViewportBilinearMax), 0).rgb;
-			C = max(0.0.xxx, TGSanitize(C) - ThresholdCut.xxx);
-
 			Acc += C * W;
-			WSum += W;
 		}
 	}
 

@@ -44,10 +44,10 @@ namespace TrueGlowPresets
 		if (PresetName == TEXT("WuWa") || PresetName == TEXT("鸣潮"))
 		{
 			S.Preset = ETrueGlowPreset::WuWa;
-			// 默认推荐：夜景灯光 + 战斗特效 + 全局氛围 三角调校
-			ApplyCore({ 1.1f, 1.2f, 0.5f, 6, 1.05f,
-				true, 0.4f, 420.0f, 2.0f, 2.5f,
-				true, 0.3f, 4, 48.0f, 4.0f }, S);
+			// 柔光保留特效本色，亮芯依次带出细光条和短于光条的四向星芒。
+			ApplyCore({ 0.55f, 1.2f, 0.65f, 6, 1.12f,
+				true, 0.35f, 555.0f, 1.5f, 3.5f,
+				true, 0.26f, 4, 210.0f, 4.5f }, S);
 		}
 		else if (PresetName == TEXT("Neon") || PresetName == TEXT("夜景霓虹"))
 		{

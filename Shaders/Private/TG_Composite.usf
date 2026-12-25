@@ -120,7 +120,7 @@ void MainPS(float4 SvPosition : SV_POSITION, out float4 OutColor : SV_Target0)
 #endif
 
 	Bloom = Bloom * BloomIntensity;
-	Bloom = lerp(TGLuma(Bloom).xxx, Bloom, GlowSaturation);
+	Bloom = max(0, lerp(TGLuma(Bloom).xxx, Bloom, GlowSaturation));
 
 	float3 Glow = Bloom;
 	float3 ExtraGlow = float3(0.0, 0.0, 0.0);

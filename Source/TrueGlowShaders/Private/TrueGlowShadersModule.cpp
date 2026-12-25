@@ -8,6 +8,8 @@
 #include "Misc/CoreDelegates.h"
 #include "Modules/ModuleManager.h"
 #include "ShaderCore.h"
+#include "EngineModule.h"
+#include "RendererInterface.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogTrueGlowShaders, Log, All);
 
@@ -38,6 +40,10 @@ public:
 	virtual void ShutdownModule() override
 	{
 		FCoreDelegates::OnPostEngineInit.RemoveAll(this);
+		if (PostOpaqueHandle.IsValid() && FModuleManager::Get().IsModuleLoaded(TEXT("Renderer")))
+		{
+			GetRendererModule().RemovePostOpaqueRenderDelegate(PostOpaqueHandle);
+		}
 		Extension.Reset();
 	}
 
@@ -47,10 +53,13 @@ private:
 		if (!Extension.IsValid())
 		{
 			Extension = FTrueGlowViewExtension::Create();
+			PostOpaqueHandle = GetRendererModule().RegisterPostOpaqueRenderDelegate(
+				FPostOpaqueRenderDelegate::CreateStatic(&FTrueGlowViewExtension::CaptureGroundLighting));
 			UE_LOG(LogTrueGlowShaders, Log, TEXT("TrueGlow v2 shaders module up; view extension registered."));
 		}
 	}
 
+	FDelegateHandle PostOpaqueHandle;
 	TSharedPtr<FTrueGlowViewExtension, ESPMode::ThreadSafe> Extension;
 };
 

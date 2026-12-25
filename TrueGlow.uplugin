@@ -1,7 +1,7 @@
 {
 	"FileVersion": 3,
-	"Version": 22,
-	"VersionName": "2.2.0",
+	"Version": 23,
+	"VersionName": "2.3.0",
 	"FriendlyName": "TrueGlow v2",
 	"Description": "Selective bloom, horizontal or vertical streaks and diffraction glare. Optional lens effects are available in the advanced panel.",
 	"Category": "Rendering",

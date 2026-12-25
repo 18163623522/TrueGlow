@@ -1,7 +1,7 @@
 // Copyright pengxiwei. All Rights Reserved.
 
-// S3 光条：沿选定的屏幕轴级联模糊，间距逐级翻倍。
-// Stage==0（首级）先做"阈值倍率"额外裁切（只留最亮核）+ 保亮度染色；
+// S3 光条：沿选定的屏幕轴级联模糊，保留亮芯和向两端渐隐的细尾。
+// Stage==0（首级）调整粗细、保亮度染色；
 // Stage 1..3 沿同一方向扩展。输出 1/4 分辨率 StreakTex。
 
 #include "/Engine/Private/Common.ush"
@@ -14,20 +14,18 @@ SamplerState InputSampler;
 SCREEN_PASS_TEXTURE_VIEWPORT(Input)
 SCREEN_PASS_TEXTURE_VIEWPORT(Output)
 
-float ThresholdCut;    // 额外亮度裁切（(Mul-1)*BloomThreshold），0 = 与泛光共阈值
 float4 Tint;
 float2 SampleStep;     // 本级横向或纵向采样步长（texel）
-float Attenuation;     // 指数衰减：越大光条收得越紧
+float HalfWidth;       // 垂直于主轴，1/4 分辨率像素
 uint Stage;
 
 float3 ReadBase(float2 UV)
 {
+	if (any(UV < 0) || any(UV > 1)) { return 0; }
 	float3 C = Texture2DSampleLevel(
 		InputTexture, InputSampler,
 		clamp(UV, Input_UVViewportBilinearMin, Input_UVViewportBilinearMax), 0).rgb;
-	C = TGSanitize(C);
-	C = max(0.0.xxx, C - ThresholdCut.xxx);
-	return TGApplyTint(C, Tint.rgb);
+	return C;
 }
 
 void MainPS(float4 SvPosition : SV_POSITION, out float4 OutColor : SV_Target0)
@@ -35,18 +33,45 @@ void MainPS(float4 SvPosition : SV_POSITION, out float4 OutColor : SV_Target0)
 	const float2 UV = SvPosition.xy * Output_ExtentInverse;
 
 	float3 Acc = 0.0.xxx;
-	float WSum = 0.0;
+	// 三倍步长、三点盒式核的四次卷积。相邻级的采样恰好衔接，尾部连续。
+	const float Weights[5] = {19, 16, 10, 4, 1};
+	const float2 CrossAxis = float2(SampleStep.y > 0, SampleStep.x > 0) * Input_ExtentInverse;
+	const float2 Side = CrossAxis * HalfWidth;
+	const float2 Along = max(SampleStep - 1, 0) * Input_ExtentInverse;
 
 	[unroll]
 	for (int j = -4; j <= 4; ++j)
 	{
-		const float W = (j == 0) ? 1.0 : exp(-abs(j) * Attenuation);
+		const float W = Weights[abs(j)];
 		const float2 SampleUV = UV + j * SampleStep * Input_ExtentInverse;
+		if (any(SampleUV < 0) || any(SampleUV > 1)) { continue; }
 
 		float3 C;
 		if (Stage == 0)
 		{
 			C = ReadBase(SampleUV);
+			if (any(SampleStep > 2.5))
+			{
+				// 超长光条按像素间距积分，避免亮点被稀疏的首级采样截成虚线。
+				const int Count = min(16, int(ceil(max(SampleStep.x, SampleStep.y))));
+				C = 0;
+				[loop] for (int n = 0; n < Count; ++n)
+				{
+					const float2 P = SampleUV + ((n + 0.5) / Count - 0.5) * SampleStep * Input_ExtentInverse;
+					C += ReadBase(P) * 0.5 + (ReadBase(P - Side) + ReadBase(P + Side)) * 0.25;
+				}
+				C /= Count;
+			}
+			else if (any(Along > 0))
+			{
+				// UHD 下首级横跨多个 texel，均匀覆盖采样间隙。
+				C = C * 0.5 + (ReadBase(SampleUV - Side - Along) + ReadBase(SampleUV + Side + Along)
+					+ ReadBase(SampleUV + Side - Along) + ReadBase(SampleUV - Side + Along)) * 0.125;
+			}
+			else if (HalfWidth > 0.01)
+			{
+				C = C * 0.5 + (ReadBase(SampleUV - Side) + ReadBase(SampleUV + Side)) * 0.25;
+			}
 		}
 		else
 		{
@@ -56,8 +81,17 @@ void MainPS(float4 SvPosition : SV_POSITION, out float4 OutColor : SV_Target0)
 		}
 
 		Acc += C * W;
-		WSum += W;
 	}
 
-	OutColor = float4(Acc / max(WSum, 1e-5), 1.0);
+	float3 Result = Acc / 81.0;
+	if (Stage == 0) { Result = TGApplyTint(Result, Tint.rgb); }
+	if (Stage == 3)
+	{
+		// 短而柔的近场包裹亮芯，细长主轴延伸到远处。
+		const float2 Fringe = CrossAxis * (0.72 + HalfWidth);
+		const float3 Near = ReadBase(UV);
+		const float3 Haze = (ReadBase(UV - Fringe) + ReadBase(UV + Fringe)) * 0.5;
+		Result = Result * 0.46 + Near * 0.45 + Haze * 0.09;
+	}
+	OutColor = float4(Result, 1.0);
 }

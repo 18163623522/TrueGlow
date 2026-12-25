@@ -104,6 +104,9 @@ public:
 	UPROPERTY(EditAnywhere, Config, Category = "指定物体 Selective Glow", meta = (TrueGlowQuick, DisplayName = "辉光范围", ToolTip = "全屏亮部提取，或仅让写入指定自定义深度模板值的物体发光"))
 	ETrueGlowSourceMode SourceMode = ETrueGlowSourceMode::Legacy;
 
+	UPROPERTY(EditAnywhere, Config, Category = "指定物体 Selective Glow", meta = (TrueGlowQuick, DisplayName = "自动过滤地面反光", EditCondition = "SourceMode == ETrueGlowSourceMode::Legacy", EditConditionHides, ToolTip = "延迟渲染下减少近水平表面的光照对泛光、星芒和光条的贡献。保留场景反光和自发光，无需选物体。水平的桌面和台阶也可能被识别。"))
+	bool bFilterGroundReflections = true;
+
 	UPROPERTY(EditAnywhere, Config, Category = "指定物体 Selective Glow", meta = (TrueGlowQuick, EditConditionHides, DisplayName = "目标 Stencil ID", EditCondition = "SourceMode == ETrueGlowSourceMode::SelectedLens", ClampMin = "1", ClampMax = "255", ClampType = "int"))
 	int32 SourceStencilId = 200;
 
@@ -125,13 +128,13 @@ public:
 	bool bBloomEnabled = true;
 
 	UPROPERTY(EditAnywhere, Config, Category = "泛光 Bloom", meta = (TrueGlowQuick, TrueGlowLook, DisplayName = "强度", ToolTip = "合成时辉光层的乘数", ClampMin = "0", ClampMax = "20"))
-	float BloomIntensity = 1.1f;
+	float BloomIntensity = 0.55f;
 
 	UPROPERTY(EditAnywhere, Config, Category = "泛光 Bloom", meta = (TrueGlowQuick, TrueGlowLook, DisplayName = "阈值", ToolTip = "亮度高于该值才产生辉光（软阈值）", ClampMin = "0", ClampMax = "50"))
 	float BloomThreshold = 1.2f;
 
 	UPROPERTY(EditAnywhere, Config, Category = "泛光 Bloom", meta = (TrueGlowQuick, TrueGlowLook, DisplayName = "柔和度", ToolTip = "0=硬阈值，越大过渡越柔和", ClampMin = "0", ClampMax = "5"))
-	float BloomKnee = 0.5f;
+	float BloomKnee = 0.65f;
 
 	UPROPERTY(EditAnywhere, Config, Category = "泛光 Bloom", meta = (TrueGlowLook, DisplayName = "金字塔层数 Levels", ToolTip = "上限 1-6（性能档位可再压低）", ClampMin = "1", ClampMax = "6", ClampType = "int"))
 	int32 BloomLevels = 6;
@@ -143,7 +146,7 @@ public:
 	FLinearColor BloomOuterTint = FLinearColor(0.85f, 0.92f, 1.08f, 1.0f);
 
 	UPROPERTY(EditAnywhere, Config, Category = "泛光 Bloom", meta = (TrueGlowLook, DisplayName = "辉光饱和度 GlowSaturation", ToolTip = "合成时对辉光层统一饱和度；1=原样，<1 收敛、>1 更艳", ClampMin = "0", ClampMax = "4"))
-	float GlowSaturation = 1.05f;
+	float GlowSaturation = 1.12f;
 
 	UPROPERTY(EditAnywhere, Config, Category = "泛光 Bloom", meta = (DisplayName = "中距光晕横向拉伸", ToolTip = "仅对中距离金字塔级（L2..L3）做水平各向异性拉伸；1.0=不拉伸", ClampMin = "0.25", ClampMax = "4"))
 	float MidHaloStretchX = 1.0f;
@@ -157,19 +160,19 @@ public:
 	bool bVerticalStreak = false;
 
 	UPROPERTY(EditAnywhere, Config, Category = "光条 Streak", meta = (TrueGlowQuick, EditCondition = "bStreakEnabled", TrueGlowLook, DisplayName = "强度", ClampMin = "0", ClampMax = "20"))
-	float StreakIntensity = 0.4f;
+	float StreakIntensity = 0.35f;
 
 	UPROPERTY(EditAnywhere, Config, Category = "光条 Streak", meta = (DisplayName = "光条颜色 StreakTint", ToolTip = "白色 = 保留源色；默认微蓝——鸣潮夜景观感"))
 	FLinearColor StreakTint = FLinearColor(0.55f, 0.75f, 1.0f, 1.0f);
 
 	UPROPERTY(EditAnywhere, Config, Category = "光条 Streak", meta = (TrueGlowQuick, EditCondition = "bStreakEnabled", TrueGlowLook, DisplayName = "长度", ToolTip = "像素（按 1080 高度标定，随视口缩放）", ClampMin = "4", ClampMax = "4096"))
-	float StreakLength = 420.0f;
+	float StreakLength = 555.0f;
 
 	UPROPERTY(EditAnywhere, Config, Category = "光条 Streak", meta = (TrueGlowLook, DisplayName = "光条粗细 StreakThickness", ToolTip = "垂直于光条的粗细（像素@1080）；越细越接近变形镜头光条", ClampMin = "0.25", ClampMax = "64"))
-	float StreakThickness = 2.0f;
+	float StreakThickness = 1.5f;
 
 	UPROPERTY(EditAnywhere, Config, Category = "光条 Streak", meta = (TrueGlowLook, DisplayName = "阈值倍率", ToolTip = "光条阈值 = 泛光阈值 × 此倍率；只抓最亮的灯", ClampMin = "1", ClampMax = "20"))
-	float StreakThresholdMul = 2.5f;
+	float StreakThresholdMul = 3.5f;
 
 	// ---------------- 星芒 Glare ----------------
 
@@ -177,16 +180,16 @@ public:
 	bool bGlareEnabled = true;
 
 	UPROPERTY(EditAnywhere, Config, Category = "星芒 Glare", meta = (TrueGlowQuick, EditCondition = "bGlareEnabled", TrueGlowLook, DisplayName = "强度", ClampMin = "0", ClampMax = "20"))
-	float GlareIntensity = 0.3f;
+	float GlareIntensity = 0.26f;
 
 	UPROPERTY(EditAnywhere, Config, Category = "星芒 Glare", meta = (TrueGlowQuick, EditCondition = "bGlareEnabled", TrueGlowLook, DisplayName = "方向数", ToolTip = "4=斜十字（默认），6=六芒…", ClampMin = "2", ClampMax = "12", ClampType = "int"))
 	int32 GlareDirections = 4;
 
 	UPROPERTY(EditAnywhere, Config, Category = "星芒 Glare", meta = (TrueGlowQuick, EditCondition = "bGlareEnabled", TrueGlowLook, DisplayName = "半径", ToolTip = "像素@1080", ClampMin = "4", ClampMax = "1024"))
-	float GlareRadius = 48.0f;
+	float GlareRadius = 210.0f;
 
 	UPROPERTY(EditAnywhere, Config, Category = "星芒 Glare", meta = (TrueGlowLook, DisplayName = "阈值倍率", ToolTip = "星芒阈值 = 泛光阈值 × 此倍率；只抓最亮核", ClampMin = "1", ClampMax = "20"))
-	float GlareThresholdMul = 4.0f;
+	float GlareThresholdMul = 4.5f;
 
 	// ---------------- 镜头光斑 Flare ----------------
 

@@ -61,3 +61,28 @@ void MainPS(float4 SvPosition : SV_POSITION, out float4 OutColor : SV_Target0)
 
 	OutColor = float4(Color, 1.0);
 }
+
+float2 LensCuts;
+
+// 先对半分辨率的亮点应用阈值，再将连续的光能交给两个方向滤镜。
+void LensCorePS(float4 SvPosition : SV_POSITION, out float4 Streak : SV_Target0, out float4 Glare : SV_Target1)
+{
+	const float2 UV = SvPosition.xy * Output_ExtentInverse;
+	const float2 D = max(4.0, Output_ViewportSize.y / 67.5) * Input_ExtentInverse;
+	const float3 Surround = (Tap(UV + float2(D.x,0)) + Tap(UV - float2(D.x,0))
+		+ Tap(UV + float2(0,D.y)) + Tap(UV - float2(0,D.y))) * 0.25;
+	const float Background = max(Surround.r, max(Surround.g, Surround.b));
+	float3 A = 0, B = 0;
+	[unroll] for (int i = 0; i < 4; ++i)
+	{
+		const float2 Offset = float2(i & 1, i >> 1) - 0.5;
+		const float3 C = TGSanitize(Tap(UV + Offset * Input_ExtentInverse));
+		const float Peak = max(C.r, max(C.g, C.b));
+		// 大片等亮区域以柔光为主，孤立高亮保留完整的方向散射。
+		const float Focus = lerp(0.15, 1.0, smoothstep(0.9, 2.5, Peak / max(1e-4, Background)));
+		A += TGOpticalCore(C, LensCuts.x) * Focus;
+		B += TGOpticalCore(C, LensCuts.y) * Focus;
+	}
+	Streak = float4(A * 0.25, 1);
+	Glare = float4(B * 0.25, 1);
+}

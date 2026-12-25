@@ -92,11 +92,11 @@ static FAutoConsoleCommand GTGStatus(
 		const int32 CDJitter = CVarCDJitter ? CVarCDJitter->GetInt() : -1;
 		const bool bReady = (P.SourceMode == 0) || (CD == 3 && (!P.RequiresDepthJitter() || CDJitter != 0));
 		UE_LOG(LogTrueGlowMain, Log,
-			TEXT("TrueGlow v2 Status: Enabled=%d SourceMode=%d(%s) StencilId=%d MatchMode=%d Filter=%d DepthBias=%.6f FastPyramid=%d Tier=%d r.CustomDepth=%d r.CustomDepthTemporalAAJitter=%d Ready=%d"),
+			TEXT("TrueGlow v2 Status: Enabled=%d SourceMode=%d(%s) StencilId=%d MatchMode=%d Filter=%d DepthBias=%.6f GroundFilter=%d FastPyramid=%d Tier=%d r.CustomDepth=%d r.CustomDepthTemporalAAJitter=%d Ready=%d"),
 			P.bEnabled ? 1 : 0,
 			P.SourceMode, P.SourceMode == 1 ? TEXT("SelectedLens") : TEXT("Legacy"),
 			P.SourceStencilId, P.SourceStencilMatchMode, P.SourceFilterMode, P.SourceDepthBias,
-			P.bFastPyramid ? 1 : 0,
+			P.bFilterGroundReflections ? 1 : 0, P.bFastPyramid ? 1 : 0,
 			int32(FTrueGlowPerfGovernor::GetCurrentTier()),
 			CD, CDJitter, bReady ? 1 : 0);
 	}));

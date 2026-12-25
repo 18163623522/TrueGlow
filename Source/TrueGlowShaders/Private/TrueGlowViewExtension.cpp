@@ -13,6 +13,9 @@
 #include "PixelShaderUtils.h"
 #include "RenderGraph.h"
 #include "RenderGraphUtils.h"
+#include "RenderGraphBlackboard.h"
+#include "RendererInterface.h"
+#include "RenderUtils.h"
 #include "SceneView.h"
 #include "SceneInterface.h"
 #include "Engine/World.h"
@@ -24,6 +27,8 @@
 
 // 全局着色器注册（单翻译单元）
 IMPLEMENT_GLOBAL_SHADER(FTGBrightPassPS, "/Plugin/TrueGlow/Private/TG_BrightPass.usf", "MainPS", SF_Pixel);
+IMPLEMENT_GLOBAL_SHADER(FTGGroundLightingPS, "/Plugin/TrueGlow/Private/TG_GroundLighting.usf", "MainPS", SF_Pixel);
+IMPLEMENT_GLOBAL_SHADER(FTGLensCorePS, "/Plugin/TrueGlow/Private/TG_BloomDownsample.usf", "LensCorePS", SF_Pixel);
 IMPLEMENT_GLOBAL_SHADER(FTGBrightSelectedPS, "/Plugin/TrueGlow/Private/TG_BrightSelected.usf", "MainPS", SF_Pixel);
 IMPLEMENT_GLOBAL_SHADER(FTGSourceMaskDebugPS, "/Plugin/TrueGlow/Private/TG_SourceMaskDebug.usf", "MainPS", SF_Pixel);
 IMPLEMENT_GLOBAL_SHADER(FTGBloomDownsamplePS, "/Plugin/TrueGlow/Private/TG_BloomDownsample.usf", "MainPS", SF_Pixel);
@@ -42,15 +47,31 @@ DECLARE_GPU_STAT_NAMED(TrueGlowBloom, TEXT("TrueGlowV2.Bloom"));
 DECLARE_GPU_STAT_NAMED(TrueGlowStreak, TEXT("TrueGlowV2.Streak"));
 DECLARE_GPU_STAT_NAMED(TrueGlowComposite, TEXT("TrueGlowV2.Composite"));
 
+// 单帧 RDG 数据。多视口和 SceneCapture 各自保存本视图的光照，不跨图缓存纹理。
+struct FTGGroundViews
+{
+	struct FData
+	{
+		const FSceneView* View = nullptr;
+		FRDGTextureRef BeforeLighting = nullptr;
+		FRDGTextureRef GroundLighting = nullptr;
+		float BrightStart = 0;
+	};
+	TMap<const void*, FData> Views;
+	// 同一视图族的基础通道已经绘制完毕，分屏只复制一次。
+	TMap<FRDGTextureRef, FRDGTextureRef> BaseCopies;
+};
+RDG_REGISTER_BLACKBOARD_STRUCT(FTGGroundViews);
+
 namespace
 {
 	// P0 铁律 1：所有中间纹理经唯一 helper 创建，双标志（RenderTargetable|ShaderResource）。
 	// UE5.7/5.8：合成结果回引擎链路（CreateFromScreenPassTexture）要求显式 ShaderResource
 	// 才能建 SRV，否则整条后处理链拿到 null 而断言（v1 踩过的坑）。
-	FRDGTextureRef CreateTGTexture(FRDGBuilder& GraphBuilder, FIntPoint Extent, const TCHAR* Name)
+	FRDGTextureRef CreateTGTexture(FRDGBuilder& GraphBuilder, FIntPoint Extent, const TCHAR* Name, EPixelFormat Format = PF_FloatRGB)
 	{
 		const FRDGTextureDesc Desc = FRDGTextureDesc::Create2D(
-			Extent, PF_FloatRGB, FClearValueBinding(FLinearColor::Black),
+			Extent, Format, FClearValueBinding(FLinearColor::Black),
 			TexCreate_RenderTargetable | TexCreate_ShaderResource);
 		return GraphBuilder.CreateTexture(Desc, Name);
 	}
@@ -147,6 +168,73 @@ void FTrueGlowViewExtension::SetupView(FSceneViewFamily& InViewFamily, FSceneVie
 bool FTrueGlowViewExtension::IsActiveThisFrame_Internal(const FSceneViewExtensionContext& Context) const
 {
 	return TrueGlowCVars::IsEnabled();
+}
+
+void FTrueGlowViewExtension::PostRenderBasePassDeferred_RenderThread(FRDGBuilder& GraphBuilder, FSceneView& InView,
+	const FRenderTargetBindingSlots& RenderTargets, TRDGUniformBufferRef<FSceneTextureUniformParameters> SceneTextures)
+{
+	float BrightStart;
+	{
+		FScopeLock Lock(&ParamsCS);
+		if (!Params.bFilterGroundReflections || !CanRenderTrueGlow(InView, Params, InView.UnscaledViewRect.Size()))
+		{
+			return;
+		}
+		BrightStart = FMath::Max(0.f, Params.BloomThreshold - Params.BloomKnee);
+	}
+	FRDGTextureRef Color = RenderTargets[0].GetTexture();
+	if (!HasBeenProduced(Color) || Color->Desc.NumSamples != 1 || Color->Desc.IsTextureArray() ||
+		!InView.Family || !InView.Family->EngineShowFlags.Lighting ||
+		IsForwardShadingEnabled(InView.GetShaderPlatform()))
+	{
+		return;
+	}
+	// 基础通道已含自发光。保留 HDR 颜色便于扣除后续的光照增量。
+	auto& Data = GraphBuilder.Blackboard.GetOrCreate<FTGGroundViews>();
+	auto& Entry = Data.Views.Add(&InView);
+	Entry.View = &InView;
+	Entry.BrightStart = BrightStart;
+	auto& Copy = Data.BaseCopies.FindOrAdd(Color);
+	if (!Copy)
+	{
+		Copy = CreateTGTexture(GraphBuilder, Color->Desc.Extent, TEXT("TG.BeforeLighting"));
+		// RGBA 转 R11G11B10 时走光栅复制，显式指定输出大小。
+		AddDrawTexturePass(GraphBuilder, InView, Color, Copy,
+			FIntPoint::ZeroValue, FIntPoint::ZeroValue, Color->Desc.Extent);
+	}
+	Entry.BeforeLighting = Copy;
+}
+
+void FTrueGlowViewExtension::CaptureGroundLighting(FPostOpaqueRenderParameters& Inputs)
+{
+	FRDGBuilder& GraphBuilder = *Inputs.GraphBuilder;
+	auto* Data = GraphBuilder.Blackboard.GetMutable<FTGGroundViews>();
+	auto* Entry = Data ? Data->Views.Find(Inputs.Uid) : nullptr;
+	if (!Entry || !Entry->View->ViewUniformBuffer || !HasBeenProduced(Inputs.ColorTexture) ||
+		!HasBeenProduced(Inputs.DepthTexture) || Inputs.ViewportRect.IsEmpty() ||
+		Inputs.DepthTexture->Desc.IsTextureArray() || Inputs.ColorTexture->Desc.IsTextureArray() ||
+		Inputs.DepthTexture->Desc.NumSamples != 1 || Inputs.ColorTexture->Desc.NumSamples != 1 ||
+		Inputs.ColorTexture->Desc.Extent != Entry->BeforeLighting->Desc.Extent ||
+		Inputs.DepthTexture->Desc.Extent != Inputs.ColorTexture->Desc.Extent)
+	{
+		return;
+	}
+
+	const FIntPoint Extent = Inputs.ViewportRect.Size();
+	// 与 SceneColor 的 HDR 精度一致，避免强高光相减后留下蓝色量化噪声。
+	Entry->GroundLighting = CreateTGTexture(GraphBuilder, Extent, TEXT("TG.GroundLighting"), PF_FloatRGBA);
+	auto* P = GraphBuilder.AllocParameters<FTGGroundLightingPS::FParameters>();
+	P->View = Entry->View->ViewUniformBuffer;
+	P->BaseColorTexture = Entry->BeforeLighting;
+	P->OpaqueTexture = Inputs.ColorTexture;
+	P->DepthTexture = Inputs.DepthTexture;
+	P->ViewMin = Inputs.ViewportRect.Min;
+	P->BrightStart = Entry->BrightStart;
+	P->RenderTargets[0] = FRenderTargetBinding(Entry->GroundLighting, ERenderTargetLoadAction::ENoAction);
+	const auto* Map = GetGlobalShaderMap(Entry->View->GetFeatureLevel());
+	TShaderMapRef<FTGGroundLightingPS> Shader(Map);
+	FPixelShaderUtils::AddFullscreenPass(GraphBuilder, Map, RDG_EVENT_NAME("TG.GroundLighting"),
+		Shader, P, FIntRect(FIntPoint::ZeroValue, Extent));
 }
 
 void FTrueGlowViewExtension::SubscribeToPostProcessingPass(
@@ -272,6 +360,7 @@ FScreenPassTexture FTrueGlowViewExtension::AfterMotionBlur_RenderThread(
 	RDG_EVENT_SCOPE(GraphBuilder, "TrueGlowV2");
 
 	const FIntPoint HalfSize = Halve(FullSize);
+	const float Scale1080 = float(FullSize.Y) / 1080.0f;
 	const FScreenPassTextureViewportParameters SceneParams =
 		GetScreenPassTextureViewportParameters(FScreenPassTextureViewport(SceneColor));
 	const FScreenPassTextureViewportParameters HalfParams = GetExactViewportParams(HalfSize);
@@ -288,7 +377,7 @@ FScreenPassTexture FTrueGlowViewExtension::AfterMotionBlur_RenderThread(
 	FRDGTextureRef BlackDummy = GSystemTextures.GetBlackDummy(GraphBuilder);
 
 	// ------------------------------------------------------------------
-	// S1 亮部提取 @1/2：SelectedLens（严格 R1/R1b/B1）或 Legacy（4-tap Karis）
+	// S1 亮部提取 @1/2：SelectedLens（严格 R1/R1b/B1）或 Legacy（4 点软阈值）
 	FRDGTextureRef BrightTex = CreateTGTexture(GraphBuilder, HalfSize, TEXT("TG.Bright"));
 	FRDGTextureRef SourceMaskTex = BlackDummy;
 	{
@@ -368,6 +457,36 @@ FScreenPassTexture FTrueGlowViewExtension::AfterMotionBlur_RenderThread(
 			BPrm->Input = SceneParams;
 			BPrm->Output = HalfParams;
 			BPrm->InputUVScaleBias = InputUVScaleBias;
+			const auto* Ground = GraphBuilder.Blackboard.Get<FTGGroundViews>();
+			const auto* Entry = Ground && P.bFilterGroundReflections ? Ground->Views.Find(&View) : nullptr;
+			BPrm->bFilterGround = Entry && Entry->GroundLighting ? 1u : 0u;
+			BPrm->GroundTexture = BPrm->bFilterGround ? Entry->GroundLighting : BlackDummy;
+			// 从当前颜色缓冲映射到该视图的原始分辨率，补回 TAA/TSR 的采样偏移。
+			BPrm->GroundUVScaleBias = GetUVTransformScaleBias(SceneParams, HalfParams);
+			const FVector2D Jitter = View.ViewMatrices.GetTemporalAAJitter();
+			BPrm->GroundUVScaleBias.Z += float(Jitter.X * 0.5);
+			BPrm->GroundUVScaleBias.W -= float(Jitter.Y * 0.5);
+			BPrm->GroundFootprint = FVector2f::ZeroVector;
+			BPrm->TranslucencyTexture = GSystemTextures.GetBlackAlphaOneDummy(GraphBuilder);
+			BPrm->TranslucencyUVScaleBias = FVector4f(0, 0, 0.5f, 0.5f);
+			BPrm->TranslucencyUVBounds = FVector4f(0, 0, 1, 1);
+			if (BPrm->bFilterGround)
+			{
+				if (View.AntiAliasingMethod == AAM_TemporalAA || View.AntiAliasingMethod == AAM_TSR)
+				{
+					const FIntPoint Size = Entry->GroundLighting->Desc.Extent;
+					BPrm->GroundFootprint = FVector2f(0.85f / Size.X, 0.85f / Size.Y);
+				}
+				const auto Separate = Inputs.GetInput(EPostProcessMaterialInput::SeparateTranslucency);
+				if (Separate.IsValid() && !Separate.ViewRect.IsEmpty())
+				{
+					const auto Trans = FScreenPassTexture::CopyFromSlice(GraphBuilder, Separate);
+					const auto VP = GetScreenPassTextureViewportParameters(FScreenPassTextureViewport(Trans));
+					BPrm->TranslucencyTexture = Trans.Texture;
+					BPrm->TranslucencyUVScaleBias = GetUVTransformScaleBias(SceneParams, VP);
+					BPrm->TranslucencyUVBounds = FVector4f(VP.UVViewportBilinearMin, VP.UVViewportBilinearMax);
+				}
+			}
 			BPrm->InputTexture = SceneColor.Texture;
 			BPrm->InputSampler = BilinearClampSampler;
 			BPrm->Threshold = P.BloomThreshold;
@@ -467,7 +586,8 @@ FScreenPassTexture FTrueGlowViewExtension::AfterMotionBlur_RenderThread(
 			// 粗级（被合并的低分辨率层）的层级插值：i+1 / (N-1)，最粗级 = OuterTint
 			const float LevelT = (EffectiveLevels > 1) ? float(i + 1) / float(EffectiveLevels - 1) : 1.0f;
 			const FLinearColor Tint = FMath::Lerp(P.BloomInnerTint, P.BloomOuterTint, LevelT);
-			const FVector2f SampleScale = (i >= 1 && i <= 2) ? FVector2f(MidStretchX, 1.0f) : FVector2f(1.0f, 1.0f);
+			const float Spread = i < 2 ? 1.f : FMath::Clamp(Scale1080, 0.85f, 1.85f);
+			const FVector2f SampleScale((i >= 1 && i <= 2 ? MidStretchX : 1.f) * Spread, Spread);
 
 			FTGBloomUpsamplePS::FParameters* UPrm = GraphBuilder.AllocParameters<FTGBloomUpsamplePS::FParameters>();
 			UPrm->Input = GetExactViewportParams(LevelExtents[i + 1]);
@@ -477,7 +597,7 @@ FScreenPassTexture FTrueGlowViewExtension::AfterMotionBlur_RenderThread(
 			UPrm->HighTexture = LevelTextures[i];    // 细级（与输出同分辨率）
 			UPrm->HighSampler = BilinearClampSampler;
 			UPrm->Tint = ToTint4(Tint);
-			UPrm->Weight = 1.0f;
+			UPrm->Weight = 0.92f; // 粗层逐级减弱，避免大面积亮源叠出一片光雾。
 			UPrm->SampleScale = SampleScale;
 			UPrm->RenderTargets[0] = FRenderTargetBinding(Target, ERenderTargetLoadAction::ENoAction);
 
@@ -509,60 +629,81 @@ FScreenPassTexture FTrueGlowViewExtension::AfterMotionBlur_RenderThread(
 	FRDGTextureRef GodRaysResult = BlackDummy;
 	FRDGTextureRef SpeedLinesResult = BlackDummy;
 	const bool bNeedStreak = P.bStreakEnabled && (P.StreakIntensity > 0.0001f || DebugStage == 3);
+	const bool bNeedGlare = P.bGlareEnabled && (P.GlareIntensity > 0.0001f || DebugStage == 5);
 	const bool bNeedSpeedLines = P.bSpeedLines && P.SpeedLinesIntensity > 0.001f;
+	const bool bNeedLensCore = bNeedStreak || bNeedGlare || bNeedSpeedLines;
 	const bool bNeedQuarter =
-		bNeedStreak ||
-		(P.bGlareEnabled && P.GlareIntensity > 0.0001f) ||
 		(P.bFlareEnabled && P.Lights.Num() > 0 && (P.FlareIntensity > 0.0001f || P.HaloIntensity > 0.0001f)) ||
-		(P.bGodRays && P.GodRaysIntensity > 0.001f) ||
-		bNeedSpeedLines;
+		(P.bGodRays && P.GodRaysIntensity > 0.001f);
 
-	if (bNeedQuarter)
+	if (bNeedQuarter || bNeedLensCore)
 	{
 		RDG_GPU_STAT_SCOPE(GraphBuilder, TrueGlowStreak);
 
 		const FIntPoint QuarterSize = Halve(HalfSize);
-		FRDGTextureRef QuarterTex = nullptr;
-		if (P.bBloomEnabled && LevelTextures.Num() >= 2 && LevelExtents[1] == QuarterSize && !(P.BloomShapeKind >= 0 && P.BloomShapeMix > 0.001f))
+		auto Downsample = [&](FRDGTextureRef Input, const TCHAR* Name)
 		{
-			QuarterTex = LevelTextures[1];
-		}
-		else
-		{
-			QuarterTex = CreateTGTexture(GraphBuilder, QuarterSize, TEXT("TG.Quarter"));
+			const FIntPoint Size = Halve(Input->Desc.Extent);
+			FRDGTextureRef Target = CreateTGTexture(GraphBuilder, Size, Name);
 
 			FTGBloomDownsamplePS::FParameters* QPrm = GraphBuilder.AllocParameters<FTGBloomDownsamplePS::FParameters>();
-			QPrm->Input = GetExactViewportParams(HalfSize);
-			QPrm->Output = GetExactViewportParams(QuarterSize);
-			QPrm->InputTexture = BrightTex;
+			QPrm->Input = GetExactViewportParams(Input->Desc.Extent);
+			QPrm->Output = GetExactViewportParams(Size);
+			QPrm->InputTexture = Input;
 			QPrm->InputSampler = BilinearClampSampler;
-			QPrm->RenderTargets[0] = FRenderTargetBinding(QuarterTex, ERenderTargetLoadAction::ENoAction);
+			QPrm->RenderTargets[0] = FRenderTargetBinding(Target, ERenderTargetLoadAction::ENoAction);
 
 			FTGBloomDownsamplePS::FPermutationDomain QPerm;
 			QPerm.Set<FTGBloomDownsamplePS::FFastDownsample>(P.bFastPyramid);
 			TShaderMapRef<FTGBloomDownsamplePS> QShader(ShaderMap, QPerm);
 			FPixelShaderUtils::AddFullscreenPass(
 				GraphBuilder, ShaderMap,
-				RDG_EVENT_NAME("TG.Quarter %dx%d", QuarterSize.X, QuarterSize.Y),
-				QShader, QPrm, FIntRect(FIntPoint::ZeroValue, QuarterSize));
+				RDG_EVENT_NAME("TG.LensDownsample %dx%d", Size.X, Size.Y),
+				QShader, QPrm, FIntRect(FIntPoint::ZeroValue, Size));
+			return Target;
+		};
+		FRDGTextureRef QuarterTex = BlackDummy;
+		if (bNeedQuarter)
+		{
+			const bool bReuse = LevelTextures.Num() >= 2 && LevelExtents[1] == QuarterSize && !(P.BloomShapeKind >= 0 && P.BloomShapeMix > 0.001f);
+			QuarterTex = bReuse ? LevelTextures[1] : Downsample(BrightTex, TEXT("TG.Quarter"));
 		}
 
-		// 像素标定：参数按 1080 高度标定，随视口缩放；quarter 再 /4
-		const float Scale1080 = float(FullSize.Y) / 1080.0f;
+		// 亮芯只提取一次。先分离两个阈值，再进行方向采样，防止亚像素移动改变射线总亮度。
+		FRDGTextureRef StreakCore = nullptr;
+		FRDGTextureRef GlareCore = nullptr;
+		if (bNeedLensCore)
+		{
+			StreakCore = CreateTGTexture(GraphBuilder, QuarterSize, TEXT("TG.StreakCore"));
+			GlareCore = CreateTGTexture(GraphBuilder, QuarterSize, TEXT("TG.GlareCore"));
+			auto* Core = GraphBuilder.AllocParameters<FTGLensCorePS::FParameters>();
+			Core->Input = HalfParams;
+			Core->Output = GetExactViewportParams(QuarterSize);
+			Core->InputTexture = BrightTex;
+			Core->InputSampler = BilinearClampSampler;
+			Core->LensCuts = FVector2f(FMath::Max(0.f, P.StreakThresholdMul - 1.f), FMath::Max(0.f, P.GlareThresholdMul - 1.f)) * P.BloomThreshold;
+			Core->RenderTargets[0] = FRenderTargetBinding(StreakCore, ERenderTargetLoadAction::ENoAction);
+			Core->RenderTargets[1] = FRenderTargetBinding(GlareCore, ERenderTargetLoadAction::ENoAction);
+			TShaderMapRef<FTGLensCorePS> CoreShader(ShaderMap);
+			FPixelShaderUtils::AddFullscreenPass(GraphBuilder, ShaderMap, RDG_EVENT_NAME("TG.LensCore"),
+				CoreShader, Core, FIntRect(FIntPoint::ZeroValue, QuarterSize));
+		}
 
 		FRDGTextureRef StreakStageTex[4] = { BlackDummy, BlackDummy, BlackDummy, BlackDummy };
 
 		if (bNeedStreak || bNeedSpeedLines)
 		{
 			const float LengthQuarterPx = FMath::Max(8.0f, P.StreakLength * Scale1080 * 0.25f);
-			const float BaseSpacing = LengthQuarterPx / 32.0f;                    // 4 级 × 4 tap 间距翻倍 → 总达 = 32×base
-			const float Attenuation = FMath::Clamp(0.7f / FMath::Max(0.25f, P.StreakThickness), 0.05f, 2.0f);
-			const float StreakCut = FMath::Max(0.0f, (P.StreakThresholdMul - 1.0f) * P.BloomThreshold);
+			const float HalfWidth = FMath::Max(0.0f, P.StreakThickness * Scale1080 * 0.125f);
 
 			const uint32 StreakStageCount = FMath::Clamp(P.StreakStages, 2, 4);
+			const float StepRatio = 3.0f;
+			const float Span = (FMath::Pow(StepRatio, float(StreakStageCount)) - 1.f) / (StepRatio - 1.f);
+			const float BaseSpacing = LengthQuarterPx / (StepRatio * Span);
 			auto AddStreakChain = [&](bool bVertical)
 			{
-				FRDGTextureRef StreakIn = QuarterTex;
+				FRDGTextureRef StreakIn = StreakCore;
+				float Spacing = BaseSpacing;
 				for (uint32 Stage = 0; Stage < StreakStageCount; ++Stage)
 				{
 					FRDGTextureRef Target = CreateTGTexture(GraphBuilder, QuarterSize, *FString::Printf(TEXT("TG.Streak.S%u"), Stage));
@@ -573,11 +714,10 @@ FScreenPassTexture FTrueGlowViewExtension::AfterMotionBlur_RenderThread(
 					SPrm->Output = GetExactViewportParams(QuarterSize);
 					SPrm->InputTexture = StreakIn;
 					SPrm->InputSampler = BilinearClampSampler;
-					SPrm->ThresholdCut = StreakCut;
 					SPrm->Tint = ToTint4(P.StreakTint);
-					const float Spacing = BaseSpacing * (1 << Stage);
 					SPrm->SampleStep = bVertical ? FVector2f(0.0f, Spacing) : FVector2f(Spacing, 0.0f);
-					SPrm->Attenuation = Attenuation;
+					Spacing *= StepRatio;
+					SPrm->HalfWidth = HalfWidth;
 					SPrm->Stage = Stage;
 					SPrm->RenderTargets[0] = FRenderTargetBinding(Target, ERenderTargetLoadAction::ENoAction);
 
@@ -606,29 +746,35 @@ FScreenPassTexture FTrueGlowViewExtension::AfterMotionBlur_RenderThread(
 			}
 		}
 
-		if (P.bGlareEnabled)
+		if (bNeedGlare)
 		{
-			const float RadiusQuarterPx = FMath::Max(2.0f, P.GlareRadius * Scale1080 * 0.25f);
-			const float GlareCut = FMath::Max(0.0f, (P.GlareThresholdMul - 1.0f) * P.BloomThreshold);
-
-			FRDGTextureRef Target = CreateTGTexture(GraphBuilder, QuarterSize, TEXT("TG.Glare"));
+			// 让射线沿途采样间距不超过约 1.4 像素。大半径或快速档先降采样，
+			// 不按屏幕分辨率无限增加射线读取次数。
+			const float RadiusLimit = P.StreakStages <= 2 ? 32.f : 64.f;
+			float Radius = FMath::Max(2.f, P.GlareRadius * Scale1080 * 0.25f);
+			while (Radius > RadiusLimit && GlareCore->Desc.Extent.GetMin() > 8)
+			{
+				GlareCore = Downsample(GlareCore, TEXT("TG.GlareMip"));
+				Radius *= 0.5f;
+			}
+			const FIntPoint Size = GlareCore->Desc.Extent;
+			FRDGTextureRef Target = CreateTGTexture(GraphBuilder, Size, TEXT("TG.Glare"));
 
 			FTGGlarePS::FParameters* GPrm = GraphBuilder.AllocParameters<FTGGlarePS::FParameters>();
-			GPrm->Input = GetExactViewportParams(QuarterSize);
-			GPrm->Output = GetExactViewportParams(QuarterSize);
-			GPrm->InputTexture = QuarterTex;
+			GPrm->Input = GetExactViewportParams(Size);
+			GPrm->Output = GetExactViewportParams(Size);
+			GPrm->InputTexture = GlareCore;
 			GPrm->InputSampler = BilinearClampSampler;
-			GPrm->ThresholdCut = GlareCut;
-			GPrm->Radius = RadiusQuarterPx;
+			GPrm->Radius = Radius;
 			GPrm->Directions = FMath::Clamp(P.GlareDirections, 2, 12);
-			GPrm->Taps = 6;
+			GPrm->Taps = FMath::Clamp(FMath::CeilToInt(Radius * 0.72f), 6, 48);
 			GPrm->RenderTargets[0] = FRenderTargetBinding(Target, ERenderTargetLoadAction::ENoAction);
 
 			TShaderMapRef<FTGGlarePS> GShader(ShaderMap);
 			FPixelShaderUtils::AddFullscreenPass(
 				GraphBuilder, ShaderMap,
-				RDG_EVENT_NAME("TG.Glare %dx%d", QuarterSize.X, QuarterSize.Y),
-				GShader, GPrm, FIntRect(FIntPoint::ZeroValue, QuarterSize));
+				RDG_EVENT_NAME("TG.Glare %dx%d", Size.X, Size.Y),
+				GShader, GPrm, FIntRect(FIntPoint::ZeroValue, Size));
 
 			GlareResult = Target;
 		}

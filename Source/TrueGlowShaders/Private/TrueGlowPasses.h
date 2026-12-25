@@ -15,11 +15,35 @@
  */
 
 // ---------------------------------------------------------------------------
+// 从不透明光照中分离地面高亮，半透明物体绘制前执行。
+class FTGGroundLightingPS : public FGlobalShader
+{
+public:
+	DECLARE_GLOBAL_SHADER(FTGGroundLightingPS);
+	SHADER_USE_PARAMETER_STRUCT(FTGGroundLightingPS, FGlobalShader);
+	BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
+		SHADER_PARAMETER_STRUCT_REF(FViewUniformShaderParameters, View)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, BaseColorTexture)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, OpaqueTexture)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, DepthTexture)
+		SHADER_PARAMETER(FIntPoint, ViewMin)
+		SHADER_PARAMETER(float, BrightStart)
+		RENDER_TARGET_BINDING_SLOTS()
+	END_SHADER_PARAMETER_STRUCT()
+};
+
 // S1 亮部提取（Legacy 全屏，TG_BrightPass.usf）
 BEGIN_SHADER_PARAMETER_STRUCT(FTGBrightPassParameters, )
 	SHADER_PARAMETER_STRUCT(FScreenPassTextureViewportParameters, Input)
 	SHADER_PARAMETER_STRUCT(FScreenPassTextureViewportParameters, Output)
 	SHADER_PARAMETER(FVector4f, InputUVScaleBias)
+	SHADER_PARAMETER_RDG_TEXTURE(Texture2D, GroundTexture)
+	SHADER_PARAMETER(FVector4f, GroundUVScaleBias)
+	SHADER_PARAMETER(FVector2f, GroundFootprint)
+	SHADER_PARAMETER_RDG_TEXTURE(Texture2D, TranslucencyTexture)
+	SHADER_PARAMETER(FVector4f, TranslucencyUVScaleBias)
+	SHADER_PARAMETER(FVector4f, TranslucencyUVBounds)
+	SHADER_PARAMETER(uint32, bFilterGround)
 	SHADER_PARAMETER_RDG_TEXTURE(Texture2D, InputTexture)
 	SHADER_PARAMETER_SAMPLER(SamplerState, InputSampler)
 	SHADER_PARAMETER(float, Threshold)
@@ -107,6 +131,21 @@ BEGIN_SHADER_PARAMETER_STRUCT(FTGBloomDownsampleParameters, )
 	SHADER_PARAMETER_SAMPLER(SamplerState, InputSampler)
 	RENDER_TARGET_BINDING_SLOTS()
 END_SHADER_PARAMETER_STRUCT()
+
+class FTGLensCorePS : public FGlobalShader
+{
+public:
+	DECLARE_GLOBAL_SHADER(FTGLensCorePS);
+	SHADER_USE_PARAMETER_STRUCT(FTGLensCorePS, FGlobalShader);
+	BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
+		SHADER_PARAMETER_STRUCT(FScreenPassTextureViewportParameters, Input)
+		SHADER_PARAMETER_STRUCT(FScreenPassTextureViewportParameters, Output)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, InputTexture)
+		SHADER_PARAMETER_SAMPLER(SamplerState, InputSampler)
+		SHADER_PARAMETER(FVector2f, LensCuts)
+		RENDER_TARGET_BINDING_SLOTS()
+	END_SHADER_PARAMETER_STRUCT()
+};
 
 class FTGBloomDownsamplePS : public FGlobalShader
 {
@@ -230,10 +269,9 @@ BEGIN_SHADER_PARAMETER_STRUCT(FTGStreakParameters, )
 	SHADER_PARAMETER_STRUCT(FScreenPassTextureViewportParameters, Output)
 	SHADER_PARAMETER_RDG_TEXTURE(Texture2D, InputTexture)
 	SHADER_PARAMETER_SAMPLER(SamplerState, InputSampler)
-	SHADER_PARAMETER(float, ThresholdCut)
 	SHADER_PARAMETER(FVector4f, Tint)
 	SHADER_PARAMETER(FVector2f, SampleStep)
-	SHADER_PARAMETER(float, Attenuation)
+	SHADER_PARAMETER(float, HalfWidth)
 	SHADER_PARAMETER(uint32, Stage)
 	RENDER_TARGET_BINDING_SLOTS()
 END_SHADER_PARAMETER_STRUCT()
@@ -253,7 +291,6 @@ BEGIN_SHADER_PARAMETER_STRUCT(FTGGlareParameters, )
 	SHADER_PARAMETER_STRUCT(FScreenPassTextureViewportParameters, Output)
 	SHADER_PARAMETER_RDG_TEXTURE(Texture2D, InputTexture)
 	SHADER_PARAMETER_SAMPLER(SamplerState, InputSampler)
-	SHADER_PARAMETER(float, ThresholdCut)
 	SHADER_PARAMETER(float, Radius)
 	SHADER_PARAMETER(uint32, Directions)
 	SHADER_PARAMETER(uint32, Taps)

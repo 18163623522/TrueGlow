@@ -25,6 +25,7 @@ struct FTrueGlowParams
 	bool bEnabled = true;
 	bool bAllowSceneCapture = false;
 	bool bTakeOverEngineBloom = false;
+	bool bFilterGroundReflections = false;
 
 	// ---- S1 严格筛源（R4-B2：默认 Legacy 保持不变，SelectedLens 按 CustomDepth+Stencil 严格筛选）----
 	int32 SourceMode = 0;                // 0=Legacy 全屏, 1=SelectedLens 严格筛源
@@ -41,30 +42,30 @@ struct FTrueGlowParams
 
 	// ---- S2 泛光 ----
 	bool bBloomEnabled = true;
-	float BloomIntensity = 1.1f;
+	float BloomIntensity = 0.55f;
 	float BloomThreshold = 1.2f;
-	float BloomKnee = 0.5f;
+	float BloomKnee = 0.65f;
 	int32 BloomLevels = 6;
 	FLinearColor BloomInnerTint = FLinearColor(1.0f, 1.0f, 1.0f, 1.0f);
 	FLinearColor BloomOuterTint = FLinearColor(0.85f, 0.92f, 1.08f, 1.0f);
-	float GlowSaturation = 1.05f;
+	float GlowSaturation = 1.12f;
 
 	// ---- S3 横向光条 ----
 	bool bStreakEnabled = true;
 	bool bVerticalStreak = false;
-	float StreakIntensity = 0.4f;
+	float StreakIntensity = 0.35f;
 	FLinearColor StreakTint = FLinearColor(0.55f, 0.75f, 1.0f, 1.0f);
-	float StreakLength = 420.0f;       // px @1080 高度标定
-	float StreakThickness = 2.0f;      // px
-	float StreakThresholdMul = 2.5f;   // 光条阈值 = BloomThreshold × Mul
+	float StreakLength = 555.0f;       // px @1080 高度标定
+	float StreakThickness = 1.5f;      // px
+	float StreakThresholdMul = 3.5f;   // 光条阈值 = BloomThreshold × Mul
 	int32 StreakStages = 4;            // 光条级联数（性能档位 2-4）
 
 	// ---- S5 星芒 ----
 	bool bGlareEnabled = true;
-	float GlareIntensity = 0.3f;
+	float GlareIntensity = 0.26f;
 	int32 GlareDirections = 4;
-	float GlareRadius = 48.0f;         // px @1080
-	float GlareThresholdMul = 4.0f;
+	float GlareRadius = 210.0f;         // px @1080
+	float GlareThresholdMul = 4.5f;
 
 	// ---- S4 镜头光斑（光源驱动）----
 	bool bFlareEnabled = false;
